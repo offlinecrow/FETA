@@ -4,7 +4,7 @@
 /* ---------- Constants ---------- */
 
 // Change this with every release, together with VERSION in sw.js.
-const APP_VERSION = '72';
+const APP_VERSION = '73';
 const KEY = 'budgetnest.v2';
 const OLD_KEY = 'budgetnest.v1';
 const TYPES = ['expense', 'income', 'saving'];
@@ -146,7 +146,8 @@ const langOptions = () => LANGS.map(([id, name]) => `<option value="${id}" ${id 
 
 // The kinds of reminders, each with its own switch under Setup.
 const NOTIFY_KINDS = [
-  ['bills', 'Bills to pay', 'On the day a bill or instalment is due, and again if it is still unpaid 3 days later.'],
+  ['bills', 'Bills to pay', 'The day before a bill, instalment or other repeating payment is due, on the day itself, and again if it is still unpaid 3 days later.'],
+  ['savings', 'Savings to add', 'The day before money is due to go into a savings fund, on the day itself, and again if it was still not added 3 days later.'],
   ['weekreport', 'Weekly report', 'On the last evening of each week.'],
   ['report', 'Monthly report', 'On the last evening of each month.'],
   ['plans', 'Planner reminders', 'When the month you planned to buy something arrives, and the month before.'],
@@ -157,7 +158,7 @@ const NOTIFY_KINDS = [
   ['comments', 'Comments', 'When someone writes a comment or a reply on a transaction.'],
   ['leftover', 'Money left over', 'On the first day of a month, when the month before ended with money left.']
 ];
-const NOTIFY_EMOJI = { bills: '🧾', report: '📊', plans: '🎯', budget: '⚠️', debts: '🤝', goals: '🏆', updates: '⬇️', comments: '💬', invites: '✉️', leftover: '💵' };
+const NOTIFY_EMOJI = { bills: '🧾', savings: '🏦', report: '📊', plans: '🎯', budget: '⚠️', debts: '🤝', goals: '🏆', updates: '⬇️', comments: '💬', invites: '✉️', leftover: '💵' };
 
 const DEFAULT_CATEGORIES = [
   ['income', 'primary', 'Job salary', '💼'], ['income', 'primary', 'Business profit', '🏪'], ['income', 'primary', 'Rent received', '🏘️'],
@@ -168,9 +169,9 @@ const DEFAULT_CATEGORIES = [
   ['expense', '', 'Household help', '🧹'], ['expense', '', 'Subscriptions', '📺'], ['expense', '', 'EMI & loans', '💳'],
   ['expense', '', 'Clothing', '👕'], ['expense', '', 'Transport', '🚌'], ['expense', '', 'Eating out', '🍽️'],
   ['expense', '', 'Gym', '🏋️'], ['expense', '', 'Hobby', '🎨'], ['expense', '', 'Travel', '✈️'],
-  ['expense', '', 'Gifts & donations', '🤲'], ['expense', '', 'Other', '📦'],
-  ['saving', '', 'General savings', '🏦'], ['saving', '', 'Children’s savings', '🧸'], ['saving', '', 'Emergency savings', '🛟']
+  ['expense', '', 'Gifts & donations', '🤲'], ['expense', '', 'Other', '📦']
 ];
+// Savings are not set up in advance: each one is added on the Savings tab, with its own amount, target and schedule.
 
 const ICONS = {
   home: '<svg viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v8a1 1 0 0 1-1 1h-4v-6h-6v6H5a1 1 0 0 1-1-1z"/></svg>',
@@ -318,6 +319,8 @@ function sanitize(s) {
     weekday: Math.min(6, Math.max(0, Math.round(num(r.weekday)) || 0)), since: isDate(r.since) ? r.since : '', month: Math.min(12, Math.max(1, Math.round(num(r.month)) || 1)),
     start: isYM(r.start) ? r.start : curYM(), end: isYM(r.end) ? r.end : '', paused: !!r.paused,
     skips: Array.isArray(r.skips) ? r.skips.filter(isPeriod) : [], note: str(r.note, 120),
+    // The savings fund this schedule adds money to. Such an item is set up and changed on the Savings tab, not under Bills.
+    ...(okId(r.fundId) ? { fundId: r.fundId } : {}),
     // Amount changes: from the given month onward the item costs the new amount.
     changes: (Array.isArray(r.changes) ? r.changes : []).filter((c) => c && isYM(c.from) && pos(c.amount) > 0)
       .map((c) => ({ from: c.from, amount: pos(c.amount) })).sort((a, b) => (a.from < b.from ? -1 : 1))
@@ -1139,7 +1142,7 @@ function openDue(it, ym) {
   if (it.paid) return txSheet(it.paid);
   if (it.skipped) { it.ref.skips = it.ref.skips.filter((m) => m !== it.period); save(); render(); return toast('Back on the list'); }
   const income = it.type === 'income';
-  txSheet(null, { title: `${income ? 'Received' : it.type === 'saving' ? 'Save' : 'Pay'}: ${it.name}`, cta: income ? 'Mark as received' : 'Mark as paid',
+  txSheet(null, { title: `${income ? 'Received' : it.type === 'saving' ? 'Save' : 'Pay'}: ${it.name}`, cta: income ? 'Mark as received' : it.type === 'saving' ? 'Add to savings' : 'Mark as paid',
     type: it.type, amount: it.amount, categoryId: it.categoryId, note: it.name, date: ym === curYM() ? today() : it.date,
     recurringId: it.kind === 'rec' ? it.ref.id : '', emiId: it.kind === 'emi' ? it.ref.id : '', period: it.period, canSkip: it.kind === 'rec' });
 }
@@ -1200,15 +1203,34 @@ function buildNotices() {
   const list = [];
   const add = (kind, id, at, title, body, tab, month) => list.push({ kind, id, at, title, body, tab, month: month || '' });
 
-  if (want('bills')) {
+  // Every repeating payment (bills, EMI instalments, other repeating items) and every scheduled savings deposit is
+  // reminded about the day before, on the day, and 3 days later if it is still open. Each reminder replaces the one before.
+  if (want('bills') || want('savings')) {
     for (const ym of [ymNow, addMonths(ymNow, 1)]) {
       for (const it of dueItems(ym)) {
         if (it.type === 'income' || !isOpen(it)) continue;
-        const what = it.kind === 'emi' ? `${it.name} (instalment ${it.seq} of ${it.ref.tenure})` : it.name;
+        const saving = it.type === 'saving';
+        const kind = saving ? 'savings' : 'bills';
+        if (!want(kind)) continue;
+        const eve = atHour(addDays(it.date, -1), 9);
+        const due = atHour(it.date, 9);
         const late = atHour(addDays(it.date, 3), 9);
-        // Once the "still unpaid" reminder has come, it replaces the "due today" one.
-        if (now < late) add('bills', `due:${it.key}:${ym}`, atHour(it.date, 9), `${what} is due today`, `${fmt(it.amount)} to pay.`, 'home', ym);
-        add('bills', `late:${it.key}:${ym}`, late, `${what} is still unpaid`, `${fmt(it.amount)} was due on ${fmtShort(it.date)}.`, 'home', ym);
+        if (saving) {
+          const fund = cat(it.categoryId);
+          const name = fund ? fund.name : it.name;
+          const any = !(it.amount > 0);
+          if (now < due) add(kind, `eve:${it.key}:${ym}`, eve, `Tomorrow: add to ${name}`,
+            any ? `Add any amount to ${name} on ${fmtShort(it.date)}.` : `${fmt(it.amount)} goes into ${name} on ${fmtShort(it.date)}.`, 'savings', ym);
+          if (now < late) add(kind, `due:${it.key}:${ym}`, due, `Today: add to ${name}`,
+            any ? `Add any amount to ${name} today.` : `${fmt(it.amount)} goes into ${name} today.`, 'savings', ym);
+          add(kind, `late:${it.key}:${ym}`, late, `${name}: savings not added yet`,
+            any ? `It was due on ${fmtShort(it.date)}.` : `${fmt(it.amount)} was due on ${fmtShort(it.date)}.`, 'savings', ym);
+          continue;
+        }
+        const what = it.kind === 'emi' ? `${it.name} (instalment ${it.seq} of ${it.ref.tenure})` : it.name;
+        if (now < due) add(kind, `eve:${it.key}:${ym}`, eve, `${what} is due tomorrow`, `${fmt(it.amount)} to pay on ${fmtShort(it.date)}.`, 'home', ym);
+        if (now < late) add(kind, `due:${it.key}:${ym}`, due, `${what} is due today`, `${fmt(it.amount)} to pay.`, 'home', ym);
+        add(kind, `late:${it.key}:${ym}`, late, `${what} is still unpaid`, `${fmt(it.amount)} was due on ${fmtShort(it.date)}.`, 'home', ym);
       }
     }
   }
@@ -1806,7 +1828,7 @@ function dueRow(it) {
   return `<button class="row ${st === 'unpaid' ? 'is-unpaid' : ''}" data-act="due" data-key="${it.key}">
     <span class="emoji" aria-hidden="true">${esc((c && c.emoji) || '•')}</span>
     <span class="row-main">
-      <span class="row-top"><span class="name">${esc(it.name)}</span><span class="amt">${fmt(it.paid ? it.paid.amount : it.amount)}</span></span>
+      <span class="row-top"><span class="name">${esc(it.name)}</span><span class="amt">${it.paid ? fmt(it.paid.amount) : amtOrAny(it.amount)}</span></span>
       <span class="row-top"><span class="row-sub">${when}${it.kind === 'emi' ? ` · EMI ${it.seq} of ${it.ref.tenure}` : it.ref.frequency !== 'monthly' ? ` · ${it.ref.frequency}` : ''}</span><span class="pill ${st}">${pill}</span></span>
     </span></button>`;
 }
@@ -1823,11 +1845,14 @@ function emiRow(e) {
     </span></button>`;
 }
 
+// A savings schedule may leave the amount open: the person enters what they put in each time.
+const amtOrAny = (n) => (n > 0 ? fmt(n) : 'Any amount');
+
 function recurLine(r) {
   const when = r.frequency === 'weekly' ? `every week on ${weekdayNameOf(r.weekday)}`
     : r.frequency === 'yearly' ? `every year on ${r.day} ${monthNameOf(r.month)}` : `every month on day ${r.day}`;
   const next = (r.changes || []).find((c) => c.from > curYM());
-  return `${fmt(recAmount(r, curYM()))} · ${when}${next ? ` · ${fmt(next.amount)} from ${ymShort(next.from)}` : ''}${r.paused ? ' · paused' : ''}`;
+  return `${amtOrAny(recAmount(r, curYM()))} · ${when}${next ? ` · ${fmt(next.amount)} from ${ymShort(next.from)}` : ''}${r.paused ? ' · paused' : ''}`;
 }
 
 function billsHead() {
@@ -1840,13 +1865,15 @@ function viewBills() {
 
 // The Bills tab is where repeating items are set up. Paying them happens on Home, under "To pay".
 function viewBillsMonth() {
-  const yearly = state.recurring.filter((r) => r.frequency === 'yearly' && !r.paused && r.type !== 'income');
+  // Savings schedules belong to their fund and are set up on the Savings tab.
+  const bills = state.recurring.filter((r) => !r.fundId);
+  const yearly = bills.filter((r) => r.frequency === 'yearly' && !r.paused && r.type !== 'income');
   const setAside = sum(yearly, (r) => recAmount(r, curYM()) / 12);
 
   return `<header class="top"><h1>Bills</h1></header>
     <div class="sticky-top">${billsHead()}</div>
     <div class="sec-head" style="margin-top:0"><h2>All your bills and repeating items</h2><button class="link" data-act="add-rec">+ Add</button></div>
-    <div class="list">${state.recurring.length ? state.recurring.map((r) => `<button class="row" data-act="edit-rec" data-id="${r.id}">
+    <div class="list">${bills.length ? bills.map((r) => `<button class="row" data-act="edit-rec" data-id="${r.id}">
         <span class="emoji" aria-hidden="true">${esc((cat(r.categoryId) || {}).emoji || '•')}</span>
         <span class="row-main"><span class="row-top"><span class="name">${esc(r.name)}</span><span class="pill">${TYPE_LABEL[r.type]}</span></span>
         <span class="row-sub">${recurLine(r)}</span></span></button>`).join('')
@@ -1896,7 +1923,7 @@ function viewUpcoming() {
       <div class="list">
         ${m.out.length ? m.out.map((it) => `<div class="row">
           <span class="emoji" aria-hidden="true">${esc((cat(it.categoryId) || {}).emoji || '•')}</span>
-          <span class="row-main"><span class="row-top"><span class="name">${esc(it.name)}</span><span class="amt">${fmt(it.paid ? it.paid.amount : it.amount)}</span></span>
+          <span class="row-main"><span class="row-top"><span class="name">${esc(it.name)}</span><span class="amt">${it.paid ? fmt(it.paid.amount) : amtOrAny(it.amount)}</span></span>
           <span class="row-sub">${it.paid ? '✓ Already paid' : `Due ${fmtShort(it.date)}`}${it.kind === 'emi' ? ` · EMI ${it.seq} of ${it.ref.tenure}` : it.type === 'saving' ? ' · savings' : it.ref.frequency !== 'monthly' ? ` · ${it.ref.frequency}` : ''}</span></span></div>`).join('')
           : '<div class="empty">Nothing preset for this month.</div>'}
         ${m.out.length ? `<div class="row total"><span class="row-main"><span class="row-top"><span class="name">Total · ${plural(m.out.length, 'item')}</span><span class="amt">${fmt(m.total)}</span></span>
@@ -1911,6 +1938,33 @@ function viewUpcoming() {
 function targetLine(v, target) {
   if (v >= target) return `🎯 Target of ${fmt(target)} reached`;
   return `${Math.floor((v / target) * 100)}% of the ${fmt(target)} target · ${fmt(r3(target - v))} to go`;
+}
+
+// How a savings fund is filled: on a schedule (a repeating item linked to the fund) or whenever the person likes.
+const SAVE_EVERY = [['weekly', 'Every week'], ['monthly', 'Every month'], ['yearly', 'Every year'], ['random', 'Whenever I can (no fixed day)']];
+const fundRec = (c) => (c && state.recurring.find((r) => r.fundId === c.id)) || null;
+// The next deposit a fund's schedule waits for: the first one not added or skipped, from this month on.
+function fundNext(c) {
+  const r = fundRec(c);
+  if (!r || r.paused) return null;
+  for (let i = 0, ym = curYM(); i < 14; i++, ym = addMonths(ym, 1)) {
+    const it = dueItems(ym).find((x) => x.kind === 'rec' && x.ref.id === r.id && isOpen(x));
+    if (it) return { it, ym };
+  }
+  return null;
+}
+const fundPlanLine = (c) => { const r = fundRec(c); return r ? recurLine(r) : 'Whenever you can, no fixed day'; };
+// A scheduled deposit whose day is tomorrow, today or already past.
+const fundDueSoon = (next) => !!next && next.it.date <= addDays(today(), 1);
+
+function fundRow(c, v) {
+  const next = fundNext(c);
+  return `<button class="rank-row" data-act="fund" data-id="${c ? c.id : ''}">
+    <span class="row-top"><span class="name">${esc(catLabel(c))}</span><span class="amt">${fmt(v)}</span></span>
+    ${c && c.target > 0 ? `<span class="rank-track"><span class="rank-bar" style="width:${Math.min(100, (v / c.target) * 100)}%"></span></span>
+    <span class="row-sub">${targetLine(v, c.target)}</span>` : ''}
+    ${c ? `<span class="row-top"><span class="row-sub">${fundPlanLine(c)}${next ? ` · next ${fmtShort(next.it.date)}` : ''}</span>${fundDueSoon(next) ? duePill(next.it.date, true) : ''}</span>` : ''}
+  </button>`;
 }
 
 function viewSavings() {
@@ -1928,11 +1982,10 @@ function viewSavings() {
   const yearIncome = sum(state.transactions.filter((t) => t.type === 'income' && t.date.startsWith(year)), (t) => t.amount);
   const rate = yearIncome > 0 ? Math.round((yearTotal / yearIncome) * 100) : 0;
 
-  const byFund = {};
-  for (const c of liveFunds()) if (c.opening > 0 || c.target > 0) byFund[c.id] = c.opening || 0;
-  for (const t of kept) { const k = cat(t.categoryId) ? t.categoryId : ''; byFund[k] = r3((byFund[k] || 0) + t.amount); }
-  const funds = Object.entries(byFund).map(([id, v]) => ({ id, c: cat(id), v })).sort((a, z) => z.v - a.v);
-  const top = funds.length ? funds[0].v : 0;
+  // Every savings fund is listed, with what is in it, its target and how it is filled. Entries without a fund come last.
+  const funds = liveFunds().map((c) => ({ c, v: savedIn(c) }));
+  const loose = sum(kept.filter((t) => !cat(t.categoryId)), (t) => t.amount);
+  const dueNow = liveFunds().map((c) => ({ c, next: fundNext(c) })).filter((x) => fundDueSoon(x.next));
 
   const buckets = Array.from({ length: 12 }, (_, i) => {
     const ym = `${year}-${pad(i + 1)}`;
@@ -1953,14 +2006,16 @@ function viewSavings() {
       </div>
     </section>
 
-    ${funds.length ? `<section class="card">
-      <div class="sec-head" style="margin-top:0"><h2>By category</h2></div>
-      <div class="rank">${funds.map(({ id, c, v }) => `<button class="rank-row" data-act="fund" data-id="${id}">
-        <span class="row-top"><span class="name">${esc(catLabel(c))}</span><span class="amt">${fmt(v)}${total > 0 ? `<span class="share">${Math.round((v / total) * 100)}%</span>` : ''}</span></span>
-        ${c && c.target > 0 ? `<span class="rank-track"><span class="rank-bar" style="width:${Math.min(100, (v / c.target) * 100)}%"></span></span>
-        <span class="row-sub">${targetLine(v, c.target)}</span>`
-          : `<span class="rank-bar" style="width:${top > 0 ? (v / top) * 100 : 0}%"></span>`}</button>`).join('')}</div>
-    </section>` : ''}
+    ${dueNow.length ? `<div class="sec-head"><h2>To add now</h2></div>
+    <div class="list">${dueNow.map(({ c, next }) => `<button class="row is-unpaid" data-act="fund-add" data-id="${c.id}">
+      <span class="emoji" aria-hidden="true">${esc(c.emoji || '🏦')}</span>
+      <span class="row-main"><span class="row-top"><span class="name">${esc(c.name)}</span><span class="amt">${amtOrAny(next.it.amount)}</span></span>
+      <span class="row-top"><span class="row-sub">Due ${fmtShort(next.it.date)}</span>${duePill(next.it.date, true)}</span></span></button>`).join('')}</div>` : ''}
+
+    <div class="sec-head"><h2>Your savings</h2><button class="link" data-act="add-saving">+ Add</button></div>
+    ${funds.length || loose ? `<section class="card"><div class="rank">
+      ${funds.map(({ c, v }) => fundRow(c, v)).join('')}${loose ? fundRow(null, loose) : ''}</div></section>`
+      : `<div class="list"><div class="empty">No savings yet. Tap “+ Add” to start one: give it a name, the amount already in it, a target, and how often you add to it.</div></div>`}
 
     <div class="month-nav" style="margin-bottom:14px">
       <button class="nav-btn" data-act="save-year" data-d="-1" aria-label="Previous year">‹</button>
@@ -2018,7 +2073,7 @@ function rankRows(list, measure, period) {
         <span class="amt">${fmt(v)}<span class="share">${Math.round((v / total) * 100)}%</span></span></span>
       <span class="rank-bar" style="width:${(v / top) * 100}%"></span>
       ${measure === 'income' && c ? `<span class="row-sub">${c.group === 'secondary' ? 'Secondary' : 'Primary'} income</span>` : ''}
-      ${limits && budget > 0 ? `<span class="row-sub">${over ? `<span class="over">⚠ Over the ${fmt(budget)} limit by ${fmt(v - budget)}</span>` : `${fmt(budget - v)} left of the ${fmt(budget)} limit`}</span>` : ''}
+      ${limits && budget > 0 ? `<span class="row-sub">${over ? `<span class="over">⚠ Over the ${fmt(budget)} limit by ${fmt(v - budget)}</span>` : `${fmt(budget - v)} left of the ${fmt(budget)} limit`}${period === 'year' ? ` · ${fmt(c.budget)} a month × 12` : ''}</span>` : ''}
     </button>`;
   }).join('')}</div>`;
 }
@@ -2039,14 +2094,16 @@ function limitsSection(period, prefix, from) {
   const row = ({ c, used, limit }) => {
     const share = used / limit;
     const fill = Math.min(1, share);
-    const sub = used > limit ? `<span class="over">⚠ Over the limit by ${fmt(r3(used - limit))}</span>` : `${fmt(r3(limit - used))} left · ${Math.round(share * 100)}% used`;
+    // A year's limit is the monthly limit twelve times over, which is said on the row so it is not taken for the limit itself.
+    const perMonth = year ? ` · limit ${fmt(c.budget)} a month × 12` : '';
+    const sub = (used > limit ? `<span class="over">⚠ Over the limit by ${fmt(r3(used - limit))}</span>` : `${fmt(r3(limit - used))} left · ${Math.round(share * 100)}% used`) + perMonth;
     const inner = `<span class="emoji" aria-hidden="true">${esc(c.emoji || '•')}</span>
       <span class="row-main"><span class="row-top"><span class="name">${esc(c.name)}</span><span class="amt">${fmt(used)}<span class="of"> / ${fmt(limit)}</span></span></span>
       <span class="meter" role="img" aria-label="${Math.round(share * 100)}% of the limit used"><span style="width:${fill * 100}%;background:hsl(${Math.round(130 * (1 - fill))} 68% 44%)"></span></span>
       <span class="row-sub" style="white-space:normal">${sub}</span></span>`;
     return guest ? `<div class="row limit-row">${inner}</div>` : `<button class="row limit-row" data-act="edit-cat" data-id="${c.id}">${inner}</button>`;
   };
-  return `<div class="sec-head"><h2>Spending limits</h2><span class="sub">${year ? prefix : monthName(scope)}</span></div>
+  return `<div class="sec-head"><h2>Spending limits</h2><span class="sub">${year ? `${prefix}, all 12 months` : monthName(scope)}</span></div>
     <div class="list">${rows.map(row).join('')}</div>`;
 }
 
@@ -2388,7 +2445,6 @@ const SETUP_LISTS = [
   ['income-primary', 'Primary income sources', '💼', 'income', 'primary'],
   ['income-secondary', 'Secondary income sources', '💵', 'income', 'secondary'],
   ['expense', 'Expense categories', '🛒', 'expense', ''],
-  ['saving', 'Savings categories', '🏦', 'saving', ''],
   ['notify', 'Notifications', '🔔', '', '']
 ];
 const setupCats = (type, group) => catsOf(type).filter((c) => !group || c.group === group);
@@ -2500,7 +2556,7 @@ function txSheet(tx, preset = {}) {
   const linked = !!(v.recurringId || v.emiId);
   const fixedType = guest || linked || (!tx && !!preset.lockType);
   const date = tx ? tx.date : preset.date || (ui.month === curYM() || ui.tab !== 'home' ? today() : ui.month + '-01');
-  const bill = !guest && v.recurringId ? state.recurring.find((r) => r.id === v.recurringId) : null;
+  const bill = !guest && v.recurringId ? state.recurring.find((r) => r.id === v.recurringId && !r.fundId) : null;
   const hidden = ['recurringId', 'emiId', 'planId', 'period'].map((k) => `<input type="hidden" name="${k}" value="${esc(v[k] || '')}">`).join('');
   openSheet(preset.title || (tx ? 'Edit' : preset.lockType ? ADD_TITLE[type] : 'Add'), `
     <form data-form="tx" novalidate>
@@ -2545,6 +2601,83 @@ function leftoverSheet(ym) {
 
 // The category that takes over what was in a deleted one: "Other", "Others", "Other income"... of the same kind.
 const isOthers = (c) => /^others?( income| savings)?$/i.test(String(c.name).trim());
+
+// One savings fund: what is in it, how it is filled, the next deposit and every entry.
+function fundDetailSheet(id) {
+  const c = cat(id);
+  const rows = state.transactions.filter((t) => t.type === 'saving' && (cat(t.categoryId) ? t.categoryId : '') === id);
+  const had = (c && c.opening) || 0;
+  const saved = r3(sum(rows, (t) => t.amount) + had);
+  const r = fundRec(c);
+  const next = c ? fundNext(c) : null;
+  openSheet(catLabel(c), `<p>${fmt(saved)} saved in total${c && c.target > 0 ? `<br>${targetLine(saved, c.target)}` : ''}</p>
+    <div class="list">${c ? `<button class="row" data-act="fund-edit" data-id="${id}"><span class="row-main">
+      <span class="row-top"><span class="name">How you save</span>${r && r.amount > 0 ? `<span class="amt">${fmt(r.amount)}</span>` : ''}</span>
+      <span class="row-sub">${fundPlanLine(c)}${next ? ` · next on ${fmtDay(next.it.date)}` : ''}</span></span></button>
+      <button class="row" data-act="fund-edit" data-id="${id}"><span class="row-main">
+      <span class="row-top"><span class="name">Target</span><span class="amt">${c.target > 0 ? fmt(c.target) : 'Not set'}</span></span>
+      <span class="row-sub">${c.target > 0 ? 'The total you want to reach. Tap to change.' : 'Tap to set the total you want to reach.'}</span></span></button>
+      ${had ? `<div class="row"><span class="row-main">
+      <span class="row-top"><span class="name">Already saved</span><span class="amt">${fmt(had)}</span></span>
+      <span class="row-sub">In this savings before it was added to the app.</span></span></div>` : ''}` : ''}
+      ${sortedTx(rows).map((t) => `<button class="row" data-act="edit-tx" data-id="${t.id}"><span class="row-main">
+      <span class="row-top"><span class="name">${fmtDay(t.date)}, ${t.date.slice(0, 4)}</span><span class="amt">${fmt(t.amount)}</span></span>
+      ${t.note ? `<span class="row-sub">${esc(t.note)}</span>` : ''}</span></button>`).join('')}</div>
+    ${next ? `<button class="btn" data-act="fund-add" data-id="${id}">${next.it.amount > 0 ? `Add ${fmt(next.it.amount)} due ${fmtShort(next.it.date)}` : `Add the saving due ${fmtShort(next.it.date)}`}</button>` : ''}
+    <button class="btn ${next ? 'ghost' : ''}" data-act="add-saving-to" data-id="${id}">${next ? 'Add an extra amount' : 'Add money'}</button>
+    ${c ? `<button class="btn ghost" data-act="fund-edit" data-id="${id}">Edit savings</button>` : ''}`);
+}
+
+// A savings fund is added and changed here, on the Savings tab: its name, what is already in it, the target,
+// and how money goes in. A schedule shows each deposit on Home under "To pay" and reminds about it.
+function fundSheet(c) {
+  const r = fundRec(c);
+  const every = r ? r.frequency : c ? 'random' : 'monthly';
+  const random = every === 'random';
+  // A fixed amount is the same every time and must be filled in. "Any amount" is entered each time money is added.
+  const fixed = !r || r.amount > 0;
+  openSheet(c ? 'Edit savings' : 'New savings', `
+    <form data-form="fund" novalidate>
+      <input type="hidden" name="id" value="${c ? c.id : ''}">
+      <div class="two" style="grid-template-columns:1fr 84px">
+        <label class="field"><span>Name of the savings</span><input type="text" name="name" maxlength="40" autocomplete="off" placeholder="Emergency fund, children’s education…" value="${esc(c ? c.name : '')}" ${c ? '' : 'data-autofocus'}></label>
+        <label class="field"><span>Emoji</span><input type="text" name="emoji" maxlength="8" autocomplete="off" value="${esc(c ? c.emoji : '🏦')}" style="text-align:center"></label>
+      </div>
+      <div class="two">
+        <label class="field"><span>Amount already saved</span><input type="text" inputmode="decimal" name="opening" placeholder="0" autocomplete="off" value="${c && c.opening ? c.opening : ''}"></label>
+        <label class="field"><span>Target total</span><input type="text" inputmode="decimal" name="target" placeholder="No target" autocomplete="off" value="${c && c.target ? c.target : ''}"></label>
+      </div>
+      <label class="field"><span>How do you save?</span><select name="every">
+        ${SAVE_EVERY.map(([v, l]) => `<option value="${v}" ${every === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      <div class="two ${random ? 'hidden' : ''}" data-fund-sched>
+        <label class="field"><span>Amount each time</span><select name="amountKind">
+          <option value="fixed" ${fixed ? 'selected' : ''}>Fixed amount</option>
+          <option value="any" ${fixed ? '' : 'selected'}>Any amount</option></select></label>
+        <label class="field ${fixed ? '' : 'hidden'}" data-fund-amount><span>Amount</span><input type="text" inputmode="decimal" name="amount" placeholder="0" autocomplete="off" value="${r && r.amount > 0 ? r.amount : ''}"></label>
+      </div>
+      <div class="two ${random ? 'hidden' : ''}" data-fund-sched>
+        <label class="field ${every === 'weekly' ? '' : 'hidden'}" data-fund-weekday><span>Day of the week</span><select name="weekday">
+          ${Array.from({ length: 7 }, (_, i) => `<option value="${i}" ${(r && r.frequency === 'weekly' ? r.weekday : new Date().getDay()) === i ? 'selected' : ''}>${weekdayNameOf(i)}</option>`).join('')}</select></label>
+        <label class="field ${every === 'weekly' ? 'hidden' : ''}" data-fund-day><span>Day of the month</span><input type="text" inputmode="numeric" name="day" autocomplete="off" value="${r && r.frequency !== 'weekly' ? r.day : new Date().getDate()}"></label>
+        <label class="field ${every === 'yearly' ? '' : 'hidden'}" data-fund-month><span>Month</span><select name="month">
+          ${Array.from({ length: 12 }, (_, i) => `<option value="${i + 1}" ${(r && r.frequency === 'yearly' ? r.month : new Date().getMonth() + 1) === i + 1 ? 'selected' : ''}>${monthNameOf(i + 1)}</option>`).join('')}</select></label>
+      </div>
+      <p class="note ${random ? 'hidden' : ''}" data-fund-sched>It starts the next time that day comes, today included, and repeats from then on. With “Any amount” you enter how much each time you add the money. Each time it shows on Home under “To pay”, and you get a reminder the day before and on the day.</p>
+      <p class="note ${random ? '' : 'hidden'}" data-fund-random>No fixed day. Add money to it whenever you like from the Savings tab.</p>
+      <button class="btn">${c ? 'Save changes' : 'Add savings'}</button>
+      ${c && !isOthers(c) ? `<button type="button" class="btn danger" data-act="del-cat" data-id="${c.id}">Delete savings</button>` : ''}
+    </form>`);
+}
+function syncFundForm(form) {
+  const random = form.elements.every.value === 'random';
+  const every = form.elements.every.value;
+  for (const el of form.querySelectorAll('[data-fund-sched]')) el.classList.toggle('hidden', random);
+  $('[data-fund-random]', form).classList.toggle('hidden', !random);
+  $('[data-fund-weekday]', form).classList.toggle('hidden', every !== 'weekly');
+  $('[data-fund-day]', form).classList.toggle('hidden', every === 'weekly');
+  $('[data-fund-month]', form).classList.toggle('hidden', every !== 'yearly');
+  $('[data-fund-amount]', form).classList.toggle('hidden', form.elements.amountKind.value !== 'fixed');
+}
 
 // Categories are added, changed and deleted under Setup. Elsewhere this form opens without the Delete button.
 function catSheet(c, type, group) {
@@ -2872,6 +3005,49 @@ function submitCat(f) {
   if (existing) Object.assign(existing, data, { opening: existing.opening || 0 });
   else state.categories.push({ id: uid(), type: TYPES.includes(f.type) ? f.type : 'expense', ...data });
   done();
+}
+
+function submitFund(f) {
+  const name = f.name.trim();
+  if (!name) return toast('Give the savings a name.');
+  const opening = amountOf(f.opening);
+  if (Number.isNaN(opening) || opening < 0) return toast('The amount already saved is not a valid number.');
+  const target = amountOf(f.target);
+  if (Number.isNaN(target) || target < 0) return toast('That target is not a valid number.');
+  const every = SAVE_EVERY.some(([v]) => v === f.every) ? f.every : 'random';
+  const fixed = every !== 'random' && f.amountKind !== 'any';
+  const amount = fixed ? parseAmount(f.amount) : 0;
+  if (fixed && !(amount > 0)) return toast('Enter the fixed amount, or choose “Any amount”.');
+  const weekday = Math.min(6, Math.max(0, Math.round(Number(f.weekday)) || 0));
+  const month = Math.min(12, Math.max(1, Math.round(Number(f.month)) || 1));
+  // A weekly schedule has no day of the month, so whatever is in that hidden box is not checked.
+  const day = every === 'weekly' ? 1 : dayOf(f.day);
+  if (every !== 'random' && Number.isNaN(day)) return toast('The day must be between 1 and 31.');
+  let c = f.id ? cat(f.id) : null;
+  if (f.id && (!c || c.type !== 'saving')) return closeSheet();
+  const data = { name, emoji: f.emoji.trim(), opening, target };
+  if (c) Object.assign(c, data);
+  else { c = { id: uid(), type: 'saving', group: 'primary', budget: 0, ...data }; state.categories.push(c); }
+  const r = fundRec(c);
+  if (every === 'random') {
+    if (r) remove('recurring', r.id);
+  } else {
+    // The schedule starts the next time its day comes, today included, so no earlier day shows as not added.
+    // A schedule whose day did not change keeps its start, and with it the days already added or skipped.
+    const same = r && r.frequency === every && (every === 'weekly' ? r.weekday === weekday : r.day === day && (every !== 'yearly' || r.month === month));
+    const now = today();
+    const ym = curYM();
+    const year = Number(now.slice(0, 4));
+    let start = ym;
+    if (every === 'monthly') start = dateIn(ym, day) >= now ? ym : addMonths(ym, 1);
+    if (every === 'yearly') { const m = `${year}-${pad(month)}`; start = dateIn(m, day) >= now ? m : `${year + 1}-${pad(month)}`; }
+    const sched = { type: 'saving', name, amount, categoryId: c.id, fundId: c.id, frequency: every, day, weekday, month,
+      start: same ? r.start : start, since: every !== 'weekly' ? '' : same ? r.since : now, paused: false, changes: [] };
+    if (r) Object.assign(r, sched, same ? {} : { skips: [] });
+    else state.recurring.push({ id: uid(), end: '', skips: [], note: '', ...sched });
+  }
+  done();
+  toast(f.id ? 'Saved' : 'Savings added');
 }
 
 function submitRec(f) {
@@ -3628,25 +3804,12 @@ const actions = {
   'open-owed': () => { ui.tab = 'planner'; ui.planner = debtTotal('receivable') ? 'receivable' : 'payable'; render(); window.scrollTo(0, 0); },
 
   'add-tx': () => txSheet(null, isGuest() ? { type: 'expense', lockType: true } : ui.tab === 'reports' ? { type: ui.rep.measure, lockType: true } : {}),
-  'add-saving': () => txSheet(null, { type: 'saving', lockType: true }),
+  'add-saving': () => fundSheet(null),
+  'fund-edit': (el) => { const c = cat(el.dataset.id); if (c) fundSheet(c); },
+  // Adds the scheduled deposit the fund is waiting for, as the "To pay" item on Home would.
+  'fund-add': (el) => { const next = fundNext(cat(el.dataset.id)); if (next) openDue(next.it, next.ym); },
   'save-year': (el) => { ui.saveYear = String(Number(ui.saveYear) + Number(el.dataset.d)); ui.bar = null; dateSlide(Number(el.dataset.d)); render(); },
-  'fund': (el) => {
-    const id = el.dataset.id;
-    const rows = state.transactions.filter((t) => t.type === 'saving' && (cat(t.categoryId) ? t.categoryId : '') === id);
-    const c = cat(id);
-    const had = (c && c.opening) || 0;
-    const saved = r3(sum(rows, (t) => t.amount) + had);
-    openSheet(catLabel(c), `<p>${fmt(saved)} saved in total${c && c.target > 0 ? `<br>${targetLine(saved, c.target)}` : ''}</p>
-      <div class="list">${c ? `${had ? `<div class="row"><span class="row-main">
-        <span class="row-top"><span class="name">Already saved</span><span class="amt">${fmt(had)}</span></span>
-        <span class="row-sub">Saved before you started using the app.</span></span></div>` : ''}
-        <button class="row" data-act="edit-cat" data-id="${id}"><span class="row-main">
-        <span class="row-top"><span class="name">Target</span><span class="amt">${c.target > 0 ? fmt(c.target) : 'Not set'}</span></span>
-        <span class="row-sub">${c.target > 0 ? 'The amount you want to reach. Tap to change.' : 'Tap to set an amount you want to reach.'}</span></span></button>` : ''}${sortedTx(rows).map((t) => `<button class="row" data-act="edit-tx" data-id="${t.id}"><span class="row-main">
-        <span class="row-top"><span class="name">${fmtDay(t.date)}, ${t.date.slice(0, 4)}</span><span class="amt">${fmt(t.amount)}</span></span>
-        ${t.note ? `<span class="row-sub">${esc(t.note)}</span>` : ''}</span></button>`).join('')}</div>
-      <button class="btn" data-act="add-saving-to" data-id="${id}">Add savings to this</button>`);
-  },
+  'fund': (el) => fundDetailSheet(el.dataset.id),
   'add-saving-to': (el) => txSheet(null, { type: 'saving', lockType: true, categoryId: el.dataset.id }),
   'edit-tx': (el) => { const t = find(state.transactions, el); if (t) txSheet(t); },
   'del-tx': (el) => { if (isGuest()) return guestDeleteTx(el.dataset.id); remove('transactions', el.dataset.id); done(); toast('Deleted'); },
@@ -3682,7 +3845,7 @@ const actions = {
     done(); window.scrollTo(0, 0);
     toast('Now a monthly bill. It is marked paid for this month.');
   },
-  'edit-rec': (el) => { const r = find(state.recurring, el); if (r) recSheet(r); },
+  'edit-rec': (el) => { const r = find(state.recurring, el); if (r) (r.fundId && cat(r.fundId) ? fundSheet(cat(r.fundId)) : recSheet(r)); },
   'rec-change': (el) => { const r = find(state.recurring, el); if (r) recChangeSheet(r, el.dataset.dir); },
   'del-rec-change': (el) => {
     const r = find(state.recurring, el);
@@ -3740,7 +3903,7 @@ const actions = {
   },
 
   'add-cat': (el) => catSheet(null, el.dataset.type, el.dataset.group),
-  'edit-cat': (el) => { const c = cat(el.dataset.id); if (c) catSheet(c); },
+  'edit-cat': (el) => { const c = cat(el.dataset.id); if (c) (c.type === 'saving' ? fundSheet(c) : catSheet(c)); },
   'leftover-open': (el) => { if (isYM(el.dataset.id)) leftoverSheet(el.dataset.id); },
   'leftover-do': (el) => {
     const ym = el.dataset.id;
@@ -3770,9 +3933,10 @@ const actions = {
     const c = cat(el.dataset.id);
     if (!c || isOthers(c)) return;
     const lists = ['transactions', 'recurring', 'emis'];
-    const n = sum(lists, (k) => state[k].filter((x) => x.categoryId === c.id).length);
+    const n = sum(lists, (k) => state[k].filter((x) => x.categoryId === c.id && !x.fundId).length);
     const kept = state.categories.find((x) => x.id !== c.id && x.type === c.type && isOthers(x));
     const go = () => {
+      for (const r of state.recurring.filter((x) => x.fundId === c.id)) remove('recurring', r.id);
       if (n || c.opening) {
         let to = kept;
         if (!to) { to = { id: uid(), type: c.type, group: c.type === 'income' ? 'secondary' : 'primary', name: 'Others', emoji: '📦', budget: 0, opening: 0, target: 0 }; state.categories.push(to); }
@@ -3827,7 +3991,7 @@ const NUMBER_BOXES = 'input[inputmode="decimal"], input[inputmode="numeric"]';
 const USE_ENGLISH_DIGITS = 'Please use English numbers (0-9).';
 const otherDigits = (v) => /[^\d\P{Nd}]/u.test(String(v ?? ''));
 
-const submitters = { auth: submitAuth, newpass: submitNewPass, tx: submitTx, cat: submitCat, rec: submitRec, recchange: submitRecChange, emi: submitEmi, plan: submitPlan, debt: submitDebt, debtpay: submitDebtPay,
+const submitters = { auth: submitAuth, newpass: submitNewPass, tx: submitTx, cat: submitCat, fund: submitFund, rec: submitRec, recchange: submitRecChange, emi: submitEmi, plan: submitPlan, debt: submitDebt, debtpay: submitDebtPay,
   me: submitMe, profilename: submitProfileName, invite: submitInvite, comment: submitComment };
 document.addEventListener('submit', (e) => {
   const form = e.target.closest('[data-form]');
@@ -3855,6 +4019,8 @@ document.addEventListener('change', (e) => {
     if (box) box.classList.add('hidden');
     const label = $('[data-note-label]', form);
     if (label) { label.textContent = NOTE_LABEL[el.value]; form.elements.note.placeholder = NOTE_HINT[el.value]; }
+  } else if (form && form.dataset.form === 'fund' && (el.name === 'every' || el.name === 'amountKind')) {
+    syncFundForm(form);
   } else if (form && form.dataset.form === 'rec' && el.name === 'frequency') {
     syncRecForm(form);
   } else if (form && form.dataset.form === 'emi') {
