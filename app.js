@@ -4,7 +4,7 @@
 /* ---------- Constants ---------- */
 
 // Change this with every release, together with VERSION in sw.js.
-const APP_VERSION = '73';
+const APP_VERSION = '74';
 const KEY = 'budgetnest.v2';
 const OLD_KEY = 'budgetnest.v1';
 const TYPES = ['expense', 'income', 'saving'];
@@ -1024,6 +1024,23 @@ function versionNote() {
   return `This is version ${APP_VERSION}. The released version is ${releasedVersion}. You have the newest version.`;
 }
 
+// An Android phone using FETA in its browser is offered the Android app: reminders then show as phone notifications,
+// also when FETA is closed. The link is always the newest release on GitHub.
+const ANDROID_APK = 'https://github.com/offlinecrow/FETA/releases/latest/download/FETA.apk';
+const APK_HIDE_KEY = 'budgetnest.apkhide';
+const onAndroidWeb = () => !android && /Android/i.test(navigator.userAgent || '');
+function apkHidden() { try { return localStorage.getItem(APK_HIDE_KEY) === '1'; } catch (e) { return false; } }
+function androidGetCard(dismissable) {
+  if (!onAndroidWeb() || (dismissable && apkHidden())) return '';
+  return `<section class="card">
+    <div class="name" style="white-space:normal">📱 Get the FETA app for Android</div>
+    <p class="note" style="margin:6px 0 14px">Reminders for bills and savings show as phone notifications, also when FETA is closed. Sign in with the same account and your data is all there.</p>
+    <a class="btn" href="${ANDROID_APK}" style="text-align:center;text-decoration:none">Download the Android app</a>
+    ${dismissable ? '<button class="btn ghost" data-act="apk-hide">Not now</button>' : ''}
+    <p class="note" style="margin:12px 0 0">When the download finishes, open the file and tap Install. If the phone asks, allow your browser to install apps.</p>
+  </section>`;
+}
+
 function androidUpdateCard() {
   if (!androidUpdate) return '';
   const stage = updateUi.stage;
@@ -1665,6 +1682,7 @@ function viewWelcome() {
       <button class="btn" data-act="open-account" data-id="signup">Create an account</button>
       <button class="btn ghost" data-act="open-account" data-id="signin">I already have an account</button>
       <p class="note">Your data is backed up online in your account and stays the same on every device you sign in on.</p>
+      ${onAndroidWeb() ? `<a class="btn ghost" href="${ANDROID_APK}" style="text-align:center;text-decoration:none;margin-top:6px">📱 Download the Android app</a>` : ''}
     </div>
     <div class="welcome-foot">
       ${android ? `<p class="note">Version ${APP_VERSION}</p>` : ''}
@@ -1790,6 +1808,7 @@ function viewHome() {
       ${isNow ? '' : '<button class="link center" data-act="month-now">Back to this month</button>'}
     </header>
     ${androidUpdateCard()}
+    ${androidGetCard(true)}
     <section class="card">
       <div class="hero-row"><div class="hero-main">
       <div class="label">Left this month</div>
@@ -2507,7 +2526,7 @@ function viewMore() {
       <label class="btn ghost" style="text-align:center;margin-top:10px">Restore from a backup<input type="file" id="restore-file" accept="application/json,.json" class="hidden"></label>
       <button class="btn ghost" data-act="export-csv">Export transactions (CSV)</button>
     </section>`}
-    ${window.FetaAndroid ? '' : `<div class="sec-head"><h2>Put it on your home screen</h2></div>
+    ${onAndroidWeb() ? `<div class="sec-head"><h2>Android app</h2></div>${androidGetCard(false)}` : window.FetaAndroid ? '' : `<div class="sec-head"><h2>Put it on your home screen</h2></div>
     <section class="card"><p class="note" style="margin:0">In Safari, tap the Share button, then “Add to Home Screen”. The app then opens full screen and works without internet.</p></section>`}
     ${android ? `<div class="sec-head"><h2>App version</h2></div>
     ${androidUpdateCard()}
@@ -3714,6 +3733,8 @@ const actions = {
   'notice-go': (el) => window.fetaGo(el.dataset.id, el.dataset.month, el.dataset.tx),
   'notify-ask': () => { try { android.notifyAsk(); } catch (e) { toast('Open your phone’s settings and allow notifications for FETA.'); } },
   'android-update': () => androidUpdateSheet(),
+  // Hides the Android app offer on Home. It stays under Setup.
+  'apk-hide': () => { try { localStorage.setItem(APK_HIDE_KEY, '1'); } catch (e) { /* shown again next time */ } render(); toast('You can still get it under Setup'); },
   'android-later': () => { updateUi.later = true; closeSheet(); render(); },
   'android-download': () => {
     if (!androidUpdate) return closeSheet();
