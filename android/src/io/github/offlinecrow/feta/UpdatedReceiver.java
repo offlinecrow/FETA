@@ -6,7 +6,7 @@ import android.content.Intent;
 
 /**
  * Runs once right after Android has replaced FETA with a newer version.
- * It removes the downloaded file and tries to open FETA again. Newer Android versions may not allow an app
+ * It removes an update file left by older versions and tries to open FETA again. Newer Android versions may not allow an app
  * to open itself from the background; in that case the installer's own "Open" button does it, or the
  * "FETA is updated" note in the notification bar.
  */
@@ -14,7 +14,8 @@ public class UpdatedReceiver extends BroadcastReceiver {
     @Override
     public void onReceive(Context context, Intent intent) {
         if (!Intent.ACTION_MY_PACKAGE_REPLACED.equals(intent.getAction())) return;
-        try { UpdateProvider.updateFile(context).delete(); } catch (Exception ignored) { }
+        // Versions before 1.6 downloaded the update into the app's own storage. The file is not needed any more.
+        try { new java.io.File(new java.io.File(context.getCacheDir(), "update"), "FETA.apk").delete(); } catch (Exception ignored) { }
         // Android drops an app's alarms when it is replaced, so the reminders are set again.
         try { NotifyReceiver.arm(context); } catch (Exception ignored) { }
         try { NotifyReceiver.showUpdated(context); } catch (Exception ignored) { }

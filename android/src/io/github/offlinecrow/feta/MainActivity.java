@@ -4,9 +4,7 @@ import android.app.Activity;
 import android.content.ClipData;
 import android.content.ContentValues;
 import android.content.Intent;
-import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
-import android.content.pm.Signature;
 import android.graphics.Bitmap;
 import android.net.Uri;
 import android.os.Build;
@@ -30,32 +28,26 @@ import android.widget.Toast;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
-import java.io.InputStream;
 import java.io.OutputStream;
-import java.net.HttpURLConnection;
-import java.net.URL;
 import java.nio.charset.StandardCharsets;
-import java.util.Arrays;
 
 /**
  * FETA for Android: a full-screen window onto the live FETA web app.
  * The web app keeps its own offline copy, so it also opens without internet after the first launch.
+ * A newer Android app is not downloaded or installed from inside FETA: the web app opens its download in the phone's
+ * browser, and the person installs it from there. An app that installs other app files itself is what Google Play
+ * Protect blocks as harmful, so FETA does not ask for that permission.
  */
 public class MainActivity extends Activity {
     private static final String HOME = "https://offlinecrow.github.io/FETA/";
     private static final int PICK_FILE = 1;
-    /** Updates are only ever taken from FETA's own releases on GitHub. */
-    private static final String RELEASES = "https://github.com/offlinecrow/FETA/releases/";
-    private static final long MAX_UPDATE_BYTES = 60L * 1024 * 1024;
     private static final int MAX_SESSION_CHARS = 20000;
     private final Object sessionLock = new Object();
 
     private WebView web;
     private ValueCallback<Uri[]> fileCallback;
     private volatile String currentUrl = "";
-    private volatile boolean downloading = false;
     private static final int ASK_NOTIFY = 7;
-    private static final int ASK_LOCATION = 8;
     /** A shared or downloaded report, as base64 text: about 15 MB of file at most. */
     private static final int MAX_FILE_CHARS = 20 * 1024 * 1024;
     /** Where a tapped reminder should take the person once the page is ready, as JavaScript arguments. */
@@ -165,8 +157,8 @@ public class MainActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(requestCode, permissions, results);
-        if (requestCode != ASK_NOTIFY && requestCode != ASK_LOCATION) return;
-        if (requestCode == ASK_NOTIFY) NotifyReceiver.arm(this);
+        if (requestCode != ASK_NOTIFY) return;
+        NotifyReceiver.arm(this);
         web.evaluateJavascript("window.fetaNotifyChanged&&window.fetaNotifyChanged()", null);
     }
 
@@ -220,127 +212,6 @@ public class MainActivity extends Activity {
         web.evaluateJavascript("window.fetaNotifyChanged&&window.fetaNotifyChanged()", null);
     }
 
-    /** Tells the web app how the update download is going: "progress" with a percentage, "ready", or "error" with a reason. */
-    private void tellUpdate(final String state, final String value) {
-        runOnUiThread(() -> {
-            if (web == null) return;
-            String arg = value == null ? "''" : "'" + value.replace("\\", "").replace("'", "") + "'";
-            web.evaluateJavascript("window.fetaUpdate&&window.fetaUpdate('" + state + "'," + arg + ")", null);
-        });
-    }
-
-    private static Signature[] signaturesOf(PackageInfo info) {
-        if (info == null) return null;
-        if (Build.VERSION.SDK_INT >= 28 && info.signingInfo != null) {
-            return info.signingInfo.hasMultipleSigners() ? info.signingInfo.getApkContentsSigners() : info.signingInfo.getSigningCertificateHistory();
-        }
-        return info.signatures;
-    }
-
-    private PackageInfo read(String apkPath) {
-        PackageManager pm = getPackageManager();
-        try {
-            PackageInfo info = null;
-            if (Build.VERSION.SDK_INT >= 28) {
-                info = apkPath == null ? pm.getPackageInfo(getPackageName(), PackageManager.GET_SIGNING_CERTIFICATES)
-                        : pm.getPackageArchiveInfo(apkPath, PackageManager.GET_SIGNING_CERTIFICATES);
-            }
-            // Some Android versions do not report the signing certificates of a file this way; ask the older way too.
-            if (info == null || signaturesOf(info) == null) {
-                PackageInfo old = apkPath == null ? pm.getPackageInfo(getPackageName(), PackageManager.GET_SIGNATURES)
-                        : pm.getPackageArchiveInfo(apkPath, PackageManager.GET_SIGNATURES);
-                if (old != null) info = old;
-            }
-            return info;
-        } catch (Exception e) {
-            return null;
-        }
-    }
-
-    /**
-     * A downloaded file is only offered for install if it really is a newer FETA.
-     * Android itself also refuses any update not signed with FETA's key, so this is a second check, not the only one.
-     */
-    private boolean isNewerFeta(File file) {
-        if (file == null || !file.isFile()) return false;
-        PackageInfo next = read(file.getAbsolutePath());
-        PackageInfo mine = read(null);
-        if (next == null || mine == null || !getPackageName().equals(next.packageName)) return false;
-        if (next.versionCode <= mine.versionCode) return false;
-        Signature[] a = signaturesOf(next), b = signaturesOf(mine);
-        if (a != null && b != null && a.length > 0 && b.length > 0) {
-            String[] x = new String[a.length], y = new String[b.length];
-            for (int i = 0; i < a.length; i++) x[i] = a[i].toCharsString();
-            for (int i = 0; i < b.length; i++) y[i] = b[i].toCharsString();
-            Arrays.sort(x);
-            Arrays.sort(y);
-            if (!Arrays.equals(x, y)) return false;
-        }
-        return true;
-    }
-
-    private void download(String address) {
-        File target = UpdateProvider.updateFile(this);
-        File part = new File(target.getParentFile(), "FETA.apk.part");
-        HttpURLConnection con = null;
-        try {
-            target.delete();
-            URL url = new URL(address);
-            // GitHub answers with a redirect to its file server; follow it, staying on https.
-            for (int hop = 0; hop < 6; hop++) {
-                if (!"https".equals(url.getProtocol())) throw new IllegalStateException("not https");
-                con = (HttpURLConnection) url.openConnection();
-                con.setInstanceFollowRedirects(false);
-                con.setConnectTimeout(20000);
-                con.setReadTimeout(30000);
-                int code = con.getResponseCode();
-                if (code >= 300 && code < 400) {
-                    String next = con.getHeaderField("Location");
-                    con.disconnect();
-                    con = null;
-                    if (next == null) throw new IllegalStateException("bad redirect");
-                    url = new URL(url, next);
-                    continue;
-                }
-                if (code != 200) throw new IllegalStateException("status " + code);
-                break;
-            }
-            if (con == null) throw new IllegalStateException("too many redirects");
-            long total = con.getContentLength();
-            if (total > MAX_UPDATE_BYTES) throw new IllegalStateException("too large");
-            long done = 0;
-            int shown = -1;
-            try (InputStream in = con.getInputStream(); FileOutputStream out = new FileOutputStream(part)) {
-                byte[] buffer = new byte[16384];
-                int n;
-                while ((n = in.read(buffer)) > 0) {
-                    out.write(buffer, 0, n);
-                    done += n;
-                    if (done > MAX_UPDATE_BYTES) throw new IllegalStateException("too large");
-                    int pct = total > 0 ? (int) (done * 100 / total) : -1;
-                    if (pct != shown) {
-                        shown = pct;
-                        tellUpdate("progress", String.valueOf(pct));
-                    }
-                }
-            }
-            if (!part.renameTo(target)) throw new IllegalStateException("could not store");
-            if (!isNewerFeta(target)) {
-                target.delete();
-                tellUpdate("error", "The downloaded file is not a newer FETA. Nothing was installed.");
-                return;
-            }
-            tellUpdate("ready", "");
-        } catch (Exception e) {
-            part.delete();
-            target.delete();
-            tellUpdate("error", "The download did not finish. Check your internet and try again.");
-        } finally {
-            if (con != null) con.disconnect();
-            downloading = false;
-        }
-    }
-
     /** Android shows its permission question only a couple of times; after that the phone's settings are the way. */
     private boolean shouldAskAgain() {
         if (Build.VERSION.SDK_INT < 33) return false;
@@ -369,10 +240,6 @@ public class MainActivity extends Activity {
      */
     private File sessionFile() {
         return new File(getNoBackupFilesDir(), "session.json");
-    }
-
-    private boolean hasLocation() {
-        return checkSelfPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
     }
 
     private void saveBytes(String safe, String mime, byte[] bytes) throws Exception {
@@ -450,34 +317,6 @@ public class MainActivity extends Activity {
             });
         }
 
-        /** "granted" when FETA may use the phone's approximate location, "ask" when it can still be asked, "blocked" otherwise. */
-        @JavascriptInterface
-        public String locationState() {
-            if (hasLocation()) return "granted";
-            boolean asked = getPreferences(MODE_PRIVATE).getBoolean("asked_location", false);
-            return !asked || shouldShowRequestPermissionRationale(android.Manifest.permission.ACCESS_COARSE_LOCATION) ? "ask" : "blocked";
-        }
-
-        /** Asks the phone for approximate location; once Android no longer shows the question, opens FETA's settings instead. */
-        @JavascriptInterface
-        public void locationAsk() {
-            if (!isApp(Uri.parse(currentUrl))) return;
-            runOnUiThread(() -> {
-                if (hasLocation()) return;
-                boolean asked = getPreferences(MODE_PRIVATE).getBoolean("asked_location", false);
-                if (!asked || shouldShowRequestPermissionRationale(android.Manifest.permission.ACCESS_COARSE_LOCATION)) {
-                    getPreferences(MODE_PRIVATE).edit().putBoolean("asked_location", true).apply();
-                    requestPermissions(new String[]{android.Manifest.permission.ACCESS_COARSE_LOCATION}, ASK_LOCATION);
-                } else {
-                    try {
-                        startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName())));
-                    } catch (Exception e) {
-                        say("Open your phone's settings and allow location for FETA.");
-                    }
-                }
-            });
-        }
-
         /** Opens the phone's share list (WhatsApp, Messenger, Telegram, email...) with a report made by the page. */
         @JavascriptInterface
         public boolean shareFile(String name, String mime, String base64) {
@@ -526,39 +365,6 @@ public class MainActivity extends Activity {
             if (!isApp(Uri.parse(currentUrl)) || json == null || json.length() > 200000) return false;
             NotifyReceiver.save(MainActivity.this, json);
             return true;
-        }
-
-        /** "ready" when a newer FETA is already downloaded and checked, "downloading" while one is on its way, otherwise "". */
-        @JavascriptInterface
-        public String updateState() {
-            if (downloading) return "downloading";
-            return isNewerFeta(UpdateProvider.updateFile(MainActivity.this)) ? "ready" : "";
-        }
-
-        /** Downloads the newer app inside FETA, reporting progress back to the page. */
-        @JavascriptInterface
-        public boolean updateStart(String address) {
-            if (!isApp(Uri.parse(currentUrl)) || address == null || !address.startsWith(RELEASES)) return false;
-            if (downloading) return true;
-            downloading = true;
-            new Thread(() -> download(address), "feta-update").start();
-            return true;
-        }
-
-        /** Hands the downloaded app to Android's installer, which asks the person to confirm and then replaces FETA. */
-        @JavascriptInterface
-        public boolean updateInstall() {
-            if (!isApp(Uri.parse(currentUrl)) || !isNewerFeta(UpdateProvider.updateFile(MainActivity.this))) return false;
-            try {
-                Intent install = new Intent(Intent.ACTION_VIEW);
-                install.setDataAndType(UpdateProvider.updateUri(MainActivity.this), UpdateProvider.MIME);
-                install.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
-                startActivity(install);
-                return true;
-            } catch (Exception e) {
-                say("Could not open the installer.");
-                return false;
-            }
         }
 
         /** Keeps the current sign-in (or forgets it, when given nothing). */
