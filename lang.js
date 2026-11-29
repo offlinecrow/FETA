@@ -597,6 +597,13 @@ const WORDS = {
   "# {0} a month × 12": ["{0} प्रति माह × 12", "মাসে {0} × 12"],
   "# limit {0} a month × 12": ["सीमा {0} प्रति माह × 12", "সীমা মাসে {0} × 12"],
   "# {0}, all 12 months": ["{0}, पूरे 12 महीने", "{0}, পুরো 12 মাস"],
+  "📱 Get the FETA app for Android": ["📱 Android के लिए FETA ऐप पाएँ", "📱 Android-এর জন্য FETA অ্যাপ নিন"],
+  "Reminders for bills and savings show as phone notifications, also when FETA is closed. Sign in with the same account and your data is all there.": ["बिल और बचत की याद फ़ोन की सूचनाओं में आती है, FETA बंद होने पर भी। उसी खाते से साइन इन करें, आपका सारा डेटा वहाँ होगा।", "বিল ও সঞ্চয়ের রিমাইন্ডার ফোনের নোটিফিকেশনে আসে, FETA বন্ধ থাকলেও। একই অ্যাকাউন্টে সাইন ইন করুন, আপনার সব তথ্য সেখানে থাকবে।"],
+  "Download the Android app": ["Android ऐप डाउनलोड करें", "Android অ্যাপ ডাউনলোড করুন"],
+  "Not now": ["अभी नहीं", "এখন নয়"],
+  "When the download finishes, open the file and tap Install. If the phone asks, allow your browser to install apps.": ["डाउनलोड पूरा होने पर फ़ाइल खोलें और Install पर टैप करें। फ़ोन पूछे तो अपने ब्राउज़र को ऐप इंस्टॉल करने की अनुमति दें।", "ডাউনলোড শেষ হলে ফাইলটি খুলে Install-এ ট্যাপ করুন। ফোন জিজ্ঞেস করলে ব্রাউজারকে অ্যাপ ইনস্টল করার অনুমতি দিন।"],
+  "Android app": ["Android ऐप", "Android অ্যাপ"],
+  "You can still get it under Setup": ["आप इसे सेटअप में अब भी पा सकते हैं", "সেটআপে এটি এখনও পাবেন"],
   "# next {0}": ["अगला {0}", "পরেরটি {0}"],
   "# next on {0}": ["अगला {0} को", "পরেরটি {0}"],
 
