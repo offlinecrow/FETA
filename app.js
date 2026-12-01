@@ -4,7 +4,7 @@
 /* ---------- Constants ---------- */
 
 // Change this with every release, together with VERSION in sw.js.
-const APP_VERSION = '74';
+const APP_VERSION = '75';
 const KEY = 'budgetnest.v2';
 const OLD_KEY = 'budgetnest.v1';
 const TYPES = ['expense', 'income', 'saving'];
@@ -1717,6 +1717,7 @@ function homeSwitch() {
 
 // The whole year at a glance: totals, then one line per month. Tapping a month opens it.
 // A ring showing how much of the income has been spent. It is green when little is spent and turns red as it nears 100%.
+// For a month, money carried over from the month before counts as money to spend, the same as income.
 function spendRing(income, expense) {
   if (!(income > 0) && !(expense > 0)) return '';
   const share = income > 0 ? expense / income : 1;
@@ -1814,7 +1815,7 @@ function viewHome() {
       <div class="label">Left this month</div>
       <div class="hero-num ${left < 0 ? 'neg' : ''}">${fmt(left)}</div>
       <div class="sub">${carry ? `Income minus expenses and savings, plus ${fmt(carry)} carried over from ${monthName(before)}` : 'Income minus expenses and savings'}</div>
-      </div>${spendRing(t.income, t.expense)}</div>
+      </div>${spendRing(r3(t.income + carry), t.expense)}</div>
       <div class="kpis three" style="margin-top:14px">
         <div class="kpi"><div class="label">Income</div><div class="v">${fmt(t.income)}</div>${carry ? `<div class="s">+ ${fmt(carry)} carried over</div>` : ''}</div>
         <div class="kpi"><div class="label">Expenses</div><div class="v">${fmt(t.expense)}</div></div>
