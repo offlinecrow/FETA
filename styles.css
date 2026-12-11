@@ -649,7 +649,9 @@ div.row:active { background: none; }
 /* The copy inside the lens must match the real tabs exactly, or the open tab's name looks doubled. */
 .tab span, .ltab > span { font-size: 10px; line-height: 12px; letter-spacing: -.01em; font-weight: 600; }
 .tab, .ltab { font-family: inherit; line-height: 12px; }
-/* "Lend money" on Home and on Dues. */
-.lend-btn { margin: 0 0 16px; }
-/* The way to lending from the Add form. */
-.lend-link { display: block; margin: -4px 0 14px; font-size: 14px; }
+/* "Lend money" and "Borrow money" on Home and on Dues, and the same two from the Add form. */
+.lend-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 0 0 16px; }
+.lend-row.one { grid-template-columns: 1fr; }
+.lend-row .btn + .btn { margin-top: 0; }
+.lend-links { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: -4px 0 14px; }
+.lend-links .link { font-size: 14px; }

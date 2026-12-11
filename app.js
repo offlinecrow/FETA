@@ -4,7 +4,7 @@
 /* ---------- Constants ---------- */
 
 // Change this with every release, together with VERSION in sw.js.
-const APP_VERSION = '80';
+const APP_VERSION = '81';
 const KEY = 'budgetnest.v2';
 const OLD_KEY = 'budgetnest.v1';
 const TYPES = ['expense', 'income', 'saving'];
@@ -1852,7 +1852,7 @@ function viewHome() {
         <div class="kpi"><div class="label">Receivable</div><div class="v">${fmt(recv)}</div></div>
         <div class="kpi"><div class="label">Payable</div><div class="v">${fmt(pay)}</div></div>
       </div></button>` : ''}
-    <button class="btn ghost lend-btn" data-act="lend"><span aria-hidden="true">🤝</span> Lend money</button>`}
+    <div class="lend-row"><button class="btn ghost" data-act="lend"><span aria-hidden="true">🤝</span> Lend money</button><button class="btn ghost" data-act="borrow"><span aria-hidden="true">🙏</span> Borrow money</button></div>`}
     ${isGuest() ? '' : toPay}
     <div class="sec-head"><h2>Transactions</h2></div>
     ${segButtons('filter', [['all', 'All'], ['expense', 'Expenses'], ['income', 'Income'], ['saving', 'Savings']], ui.filter)}
@@ -2481,7 +2481,7 @@ function viewPlanner() {
   const recv = tab === 'receivable';
   const body = `<section class="card"><div class="label">${recv ? 'Total receivable' : 'Total payable'}</div><div class="hero-num small">${fmt(debtTotal(tab))}</div>
       <div class="sub">${plural(open.length, 'open item')}</div></section>
-    ${recv ? '<button class="btn ghost lend-btn" data-act="lend"><span aria-hidden="true">🤝</span> Lend money</button>' : ''}
+    <div class="lend-row one">${recv ? '<button class="btn ghost" data-act="lend"><span aria-hidden="true">🤝</span> Lend money</button>' : '<button class="btn ghost" data-act="borrow"><span aria-hidden="true">🙏</span> Borrow money</button>'}</div>
     <div class="sec-head"><h2>${recv ? 'Receivable' : 'Payable'}</h2><button class="link" data-act="add-debt">+ Add</button></div>
     <div class="list">${open.length ? open.map(debtRow).join('') : `<div class="empty">${recv ? 'Money someone owes you, such as a loan to a friend or unpaid salary.' : 'Money you owe, such as a loan from family or a credit card balance.'}</div>`}</div>
     ${closed.length ? `<div class="sec-head"><h2>Settled</h2></div><div class="list">${closed.map(debtRow).join('')}</div>` : ''}`;
@@ -2615,7 +2615,8 @@ function txSheet(tx, preset = {}) {
     <form data-form="tx" novalidate>
       <input type="hidden" name="id" value="${tx ? tx.id : ''}">${hidden}
       ${fixedType ? `<input type="hidden" name="type" value="${type}">` : typeRadios(type)}
-      ${!tx && !fixedType && !guest ? '<button type="button" class="link lend-link" data-act="lend"><span aria-hidden="true">🤝</span> Lent money to someone? Track it here</button>' : ''}
+      ${!tx && !fixedType && !guest ? `<div class="lend-links"><button type="button" class="link" data-act="lend"><span aria-hidden="true">🤝</span> I lent money</button>
+        <button type="button" class="link" data-act="borrow"><span aria-hidden="true">🙏</span> I borrowed money</button></div>` : ''}
       <label class="field"><span>Amount</span>
         <input class="amount-input" type="text" inputmode="decimal" name="amount" placeholder="0" autocomplete="off" value="${v.amount || ''}" ${tx || v.amount ? '' : 'data-autofocus'}></label>
       <label class="field"><span data-note-label>${NOTE_LABEL[type]}</span>
@@ -2962,23 +2963,25 @@ function planSheet(p) {
 }
 
 // Adding or editing a receivable or payable. Lending money is a receivable that also adds the money lent to the
-// day's expenses, so the "lend" form is this one with its own title and wording.
+// day's expenses; borrowing is a payable that also adds the money borrowed to the day's income. Both are this form
+// with their own title and wording.
 function debtSheet(d, kind, lend) {
   const k = d ? d.kind : kind;
   const recv = k === 'receivable';
   const lent = lend || !!(d && d.txId);
-  openSheet(d ? 'Edit' : lend ? 'Lend money' : recv ? 'Money someone owes you' : 'Money you owe', `
+  openSheet(d ? 'Edit' : lend ? (recv ? 'Lend money' : 'Borrow money') : recv ? 'Money someone owes you' : 'Money you owe', `
     <form data-form="debt" novalidate>
       <input type="hidden" name="id" value="${d ? d.id : ''}"><input type="hidden" name="kind" value="${k}"><input type="hidden" name="lend" value="${lend ? '1' : ''}">
-      <label class="field"><span>${lent ? 'Who are you lending to?' : recv ? 'Who owes you?' : 'Who do you owe?'}</span><input type="text" name="person" maxlength="60" autocomplete="off" value="${esc(d ? d.person : '')}" ${d ? '' : 'data-autofocus'}></label>
+      <label class="field"><span>${lent ? (recv ? 'Who are you lending to?' : 'Who are you borrowing from?') : recv ? 'Who owes you?' : 'Who do you owe?'}</span><input type="text" name="person" maxlength="60" autocomplete="off" value="${esc(d ? d.person : '')}" ${d ? '' : 'data-autofocus'}></label>
       <label class="field"><span>Amount</span><input type="text" inputmode="decimal" name="amount" placeholder="0" autocomplete="off" value="${d ? d.amount : ''}"></label>
       <div class="two">
         <label class="field"><span>Date</span><input type="date" name="date" value="${d ? d.date : today()}"></label>
         <label class="field"><span>Due by (optional)</span><input type="date" name="due" value="${d ? d.due : ''}"></label>
       </div>
       <label class="field"><span>Note (optional)</span><input type="text" name="note" maxlength="120" autocomplete="off" value="${esc(d ? d.note : '')}"></label>
-      ${lent ? '<p class="note">The money lent is added to that day’s expenses and to Receivable on the Dues tab. When it is paid back, record it there and it is added to income.</p>' : ''}
-      <button class="btn">${d ? 'Save changes' : lend ? 'Lend' : 'Add'}</button>
+      ${lent ? `<p class="note">${recv ? 'The money lent is added to that day’s expenses and to Receivable on the Dues tab. When it is paid back, record it there and it is added to income.'
+        : 'The money borrowed is added to that day’s income and to Payable on the Dues tab. When you pay it back, record it there and it is added to expenses.'}</p>` : ''}
+      <button class="btn">${d ? 'Save changes' : lend ? (recv ? 'Lend' : 'Borrow') : 'Add'}</button>
       ${d ? `<button type="button" class="btn danger" data-act="del-debt" data-id="${d.id}">Delete</button>` : ''}
     </form>`);
 }
@@ -3222,27 +3225,32 @@ function submitDebt(f) {
   const existing = f.id && state.debts.find((d) => d.id === f.id);
   if (existing) {
     Object.assign(existing, data);
-    // The expense of lending it follows the changes.
+    // The expense of lending it, or the income of borrowing it, follows the changes.
     const tx = existing.txId && state.transactions.find((t) => t.id === existing.txId);
-    if (tx) Object.assign(tx, { amount, date: f.date, note: `Lent to ${person}` });
+    if (tx) Object.assign(tx, { amount, date: f.date, note: existing.kind === 'payable' ? `Borrowed from ${person}` : `Lent to ${person}` });
     return done();
   }
   const debt = { id: uid(), kind: f.kind === 'payable' ? 'payable' : 'receivable', settled: false, payments: [], ...data };
-  if (f.lend && debt.kind === 'receivable') {
-    const tx = { id: uid(), created: Date.now(), type: 'expense', amount, categoryId: lentCategory().id, date: f.date, note: `Lent to ${person}`,
-      recurringId: '', emiId: '', planId: '', period: '' };
+  if (f.lend) {
+    const recv = debt.kind === 'receivable';
+    const tx = { id: uid(), created: Date.now(), type: recv ? 'expense' : 'income', amount, categoryId: loanCategory(recv ? 'expense' : 'income').id, date: f.date,
+      note: recv ? `Lent to ${person}` : `Borrowed from ${person}`, recurringId: '', emiId: '', planId: '', period: '' };
     state.transactions.push(tx);
     debt.txId = tx.id;
   }
   state.debts.push(debt);
   done();
-  if (debt.txId) toast('Added to expenses and to Receivable');
+  if (debt.txId) toast(debt.kind === 'receivable' ? 'Added to expenses and to Receivable' : 'Added to income and to Payable');
 }
 
-// The expense category money lent is filed under, made the first time money is lent.
-function lentCategory() {
-  let c = state.categories.find((x) => x.type === 'expense' && /^lent( money)?$/i.test(String(x.name).trim()));
-  if (!c) { c = { id: uid(), type: 'expense', group: 'primary', name: 'Lent money', emoji: '🤝', budget: 0, opening: 0, target: 0 }; state.categories.push(c); }
+// The category money lent (an expense) or borrowed (income) is filed under, made the first time it is needed.
+function loanCategory(type) {
+  const lent = type === 'expense';
+  let c = state.categories.find((x) => x.type === type && (lent ? /^lent( money)?$/i : /^borrowed( money)?$/i).test(String(x.name).trim()));
+  if (!c) {
+    c = { id: uid(), type, group: lent ? 'primary' : 'secondary', name: lent ? 'Lent money' : 'Borrowed money', emoji: lent ? '🤝' : '🙏', budget: 0, opening: 0, target: 0 };
+    state.categories.push(c);
+  }
   return c;
 }
 
@@ -3988,6 +3996,7 @@ const actions = {
 
   'add-debt': () => debtSheet(null, ui.planner === 'payable' ? 'payable' : 'receivable'),
   'lend': () => debtSheet(null, 'receivable', true),
+  'borrow': () => debtSheet(null, 'payable', true),
   'open-debt': (el) => { const d = find(state.debts, el); if (d) debtDetailSheet(d); },
   'edit-debt': (el) => { const d = find(state.debts, el); if (d) debtSheet(d); },
   // Settling a debt records whatever was still open as received or paid back today.
@@ -4000,9 +4009,11 @@ const actions = {
   },
   'del-debt': (el) => {
     const d = find(state.debts, el);
-    // Money that was lent was also added as an expense; deleting the entry takes that expense back too.
+    // Money that was lent or borrowed was also added as an expense or income; deleting the entry takes that back too.
     const lent = d && d.txId && state.transactions.some((t) => t.id === d.txId);
-    confirmSheet('Delete this entry?', lent ? 'It is removed along with its payment history and the expense of lending it.' : 'It is removed along with its payment history.', 'Delete', () => {
+    const why = !lent ? 'It is removed along with its payment history.' : d.kind === 'payable' ? 'It is removed along with its payment history and the income of borrowing it.'
+      : 'It is removed along with its payment history and the expense of lending it.';
+    confirmSheet('Delete this entry?', why, 'Delete', () => {
       if (lent) remove('transactions', d.txId);
       remove('debts', el.dataset.id); save(); render();
     });
