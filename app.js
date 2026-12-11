@@ -4,7 +4,7 @@
 /* ---------- Constants ---------- */
 
 // Change this with every release, together with VERSION in sw.js.
-const APP_VERSION = '83';
+const APP_VERSION = '84';
 const KEY = 'budgetnest.v2';
 const OLD_KEY = 'budgetnest.v1';
 const TYPES = ['expense', 'income', 'saving'];
@@ -1167,11 +1167,11 @@ const isOpen = (it) => !it.paid && !it.skipped;
 // Opens the right sheet for one due item: its payment if already paid, otherwise a pre-filled entry for that month.
 function openDue(it, ym) {
   if (it.paid) return txSheet(it.paid);
-  if (it.skipped) { it.ref.skips = it.ref.skips.filter((m) => m !== it.period); save(); render(); return toast('Back on the list'); }
   const income = it.type === 'income';
   txSheet(null, { title: `${income ? 'Received' : it.type === 'saving' ? 'Save' : 'Pay'}: ${it.name}`, cta: income ? 'Mark as received' : it.type === 'saving' ? 'Add to savings' : 'Mark as paid',
     type: it.type, amount: it.amount, categoryId: it.categoryId, note: it.name, date: ym === curYM() ? today() : it.date,
-    recurringId: it.kind === 'rec' ? it.ref.id : '', emiId: it.kind === 'emi' ? it.ref.id : '', period: it.period, canSkip: it.kind === 'rec' });
+    recurringId: it.kind === 'rec' ? it.ref.id : '', emiId: it.kind === 'emi' ? it.ref.id : '', period: it.period, canSkip: it.kind === 'rec' && !it.skipped, skipped: it.kind === 'rec' && it.skipped,
+    hint: it.skipped ? (it.weekly ? 'Skipped this week.' : 'Skipped this month.') : '' });
 }
 
 const debtPaid = (d) => sum(d.payments, (p) => p.amount);
@@ -1506,7 +1506,10 @@ function toast(msg, ms = 3000) {
   toastTimer = setTimeout(() => el.classList.remove('show'), Math.max(3000, ms));
 }
 
+// Sheets opened from inside another sheet remember how to reopen the one beneath, so closing them goes back to it.
+let sheetSeq = 0, sheetTitle = '', sheetOpener = null, sheetStack = [];
 function openSheet(title, body) {
+  sheetSeq++; sheetTitle = title;
   $('#sheet-root').innerHTML = `
     <div class="backdrop" data-act="close-sheet"></div>
     <div class="sheet" role="dialog" aria-modal="true" aria-label="${esc(title)}">
@@ -1518,7 +1521,17 @@ function openSheet(title, body) {
 }
 // Shows the open pop-up in the middle of the screen instead of at the bottom.
 function centerSheet() { const el = $('#sheet-root .sheet'); if (el) el.classList.add('center'); }
-function closeSheet() { $('#sheet-root').innerHTML = ''; pendingConfirm = null; }
+function closeSheet() { $('#sheet-root').innerHTML = ''; pendingConfirm = null; sheetOpener = null; sheetStack = []; sheetTitle = ''; }
+// Closes the sheet on top: the one beneath it is shown again, freshly drawn, or the app if there is none.
+function backSheet() {
+  const prev = sheetStack.pop();
+  if (!prev) return closeSheet();
+  const stack = sheetStack;
+  pendingConfirm = null; sheetOpener = prev;
+  try { prev(); } catch (err) { console.error(err); return closeSheet(); }
+  sheetStack = stack; sheetOpener = prev;
+  if (!$('#sheet-root .sheet')) closeSheet();
+}
 
 function confirmSheet(title, message, label, fn) {
   openSheet(title, `<p>${esc(message)}</p>
@@ -2634,6 +2647,7 @@ function txSheet(tx, preset = {}) {
       ${!tx && preset.hint ? `<p class="note">${esc(preset.hint)}</p>` : ''}
       <button class="btn">${tx ? 'Save changes' : preset.cta || 'Add'}</button>
       ${!tx && preset.canSkip ? `<button type="button" class="btn ghost" data-act="skip-due" data-id="${v.recurringId}" data-period="${v.period}">${isDate(v.period) ? 'Skip this week' : 'Skip this month'}</button>` : ''}
+      ${!tx && preset.skipped ? `<button type="button" class="btn ghost" data-act="unskip-due" data-id="${v.recurringId}" data-period="${v.period}">Undo skip</button>` : ''}
       ${tx && !guest && !linked && tx.type !== 'income' ? `<button type="button" class="btn ghost" data-act="tx-to-bill" data-id="${tx.id}">Make this a monthly bill</button>` : ''}
       ${tx ? `<button type="button" class="btn danger" data-act="del-tx" data-id="${tx.id}">Delete</button>` : ''}
       ${bill ? billBlock(bill) : ''}
@@ -3023,7 +3037,7 @@ function syncRecForm(form) {
 
 const amountOf = (v) => (String(v ?? '').trim() ? parseAmount(v) : 0);
 const dayOf = (v) => { const n = Math.round(Number(String(v).trim())); return n >= 1 && n <= 31 ? n : NaN; };
-const done = () => { save(); closeSheet(); render(); };
+const done = () => { save(); render(); backSheet(); };
 
 function submitTx(f) {
   const amount = parseAmount(f.amount);
@@ -3907,6 +3921,11 @@ const actions = {
   }),
   'close-sheet': () => closeSheet(),
   'confirm-yes': () => { const fn = pendingConfirm; closeSheet(); if (fn) fn(); },
+  'unskip-due': (el) => {
+    const r = state.recurring.find((x) => x.id === el.dataset.id);
+    if (r) r.skips = r.skips.filter((m) => m !== el.dataset.period);
+    save(); closeSheet(); render(); toast('Back on the list');
+  },
   'month': (el) => { ui.month = addMonths(ui.month, Number(el.dataset.d)); dateSlide(Number(el.dataset.d)); render(); },
   'month-now': () => { dateSlide(curYM() > ui.month ? 1 : curYM() < ui.month ? -1 : 0); ui.month = curYM(); render(); },
   'home-mode': (el) => { ui.home = el.dataset.id === 'year' ? 'year' : 'month'; render(); window.scrollTo(0, 0); },
@@ -3939,7 +3958,7 @@ const actions = {
   'skip-due': (el) => {
     const r = find(state.recurring, el);
     if (r && isPeriod(el.dataset.period) && !r.skips.includes(el.dataset.period)) r.skips.push(el.dataset.period);
-    done(); toast(isDate(el.dataset.period) ? 'Skipped for this week' : 'Skipped for this month');
+    save(); closeSheet(); render(); toast(isDate(el.dataset.period) ? 'Skipped for this week' : 'Skipped for this month');
   },
 
   'add-rec': () => recSheet(null),
@@ -4107,8 +4126,16 @@ document.addEventListener('click', (e) => {
   const el = e.target.closest('[data-act]');
   if (!el) return;
   if (isGuest() && !GUEST_ACTS.has(el.dataset.act)) return;
-  const fn = actions[el.dataset.act];
-  if (fn) fn(el);
+  const act = el.dataset.act;
+  if (act === 'close-sheet') return backSheet();
+  const fn = actions[act];
+  if (!fn) return;
+  const seq = sheetSeq, wasOpen = !!$('#sheet-root .sheet'), prevTitle = sheetTitle, prev = sheetOpener, stack = sheetStack;
+  fn(el);
+  if (sheetSeq === seq || !$('#sheet-root .sheet')) return;
+  // A new sheet came up. Opened over another one, it keeps the way back; redrawing the same sheet does not.
+  sheetStack = wasOpen && prev ? (sheetTitle === prevTitle ? stack : [...stack, prev]) : [];
+  sheetOpener = () => fn(el);
 });
 
 // The tab bar and every switch in the app (Month/Year report, All/Expenses/Income, Receivable/Payable, the type of an
