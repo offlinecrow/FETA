@@ -4,7 +4,7 @@
 /* ---------- Constants ---------- */
 
 // Change this with every release, together with VERSION in sw.js.
-const APP_VERSION = '82';
+const APP_VERSION = '83';
 const KEY = 'budgetnest.v2';
 const OLD_KEY = 'budgetnest.v1';
 const TYPES = ['expense', 'income', 'saving'];
@@ -4191,14 +4191,14 @@ function measureGlass(p) {
   return { n: p.items.length, w: a.offsetWidth, h: a.offsetHeight, step: p.items.length > 1 ? p.items[1].offsetLeft - a.offsetLeft : 0 };
 }
 
-// The real items are hidden under the lens, where their magnified copy is shown instead: a mask with a lens-shaped
-// hole, over the whole tab row or over each item of a switch.
+// The real items are hidden under the lens, where their magnified copy is shown instead: they are clipped to their own
+// area (with room to spare around it) minus a lens-shaped hole. A clip path rather than a mask image, because Safari
+// draws an element as invisible while a new mask image loads, and the hole moves every frame.
 function lensHole(W, H, x, y, w, h) {
-  const r = h / 2, f = (v) => v.toFixed(1);
-  const d = `M0 0H${f(W)}V${f(H)}H0Z M${f(x + r)} ${f(y)}H${f(x + w - r)}A${f(r)} ${f(r)} 0 0 1 ${f(x + w - r)} ${f(y + h)}H${f(x + r)}A${f(r)} ${f(r)} 0 0 1 ${f(x + r)} ${f(y)}Z`;
-  return `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' width='${f(W)}' height='${f(H)}'><path fill-rule='evenodd' d='${d}'/></svg>`)}")`;
+  const r = h / 2, f = (v) => v.toFixed(1), pad = 40;
+  return `path(evenodd, 'M${-pad} ${-pad}H${f(W + pad)}V${f(H + pad)}H${-pad}Z M${f(x + r)} ${f(y)}H${f(x + w - r)}A${f(r)} ${f(r)} 0 0 1 ${f(x + w - r)} ${f(y + h)}H${f(x + r)}A${f(r)} ${f(r)} 0 0 1 ${f(x + r)} ${f(y)}Z')`;
 }
-const setMask = (el, v) => { el.style.webkitMaskImage = v; el.style.maskImage = v; };
+const setMask = (el, v) => { el.style.webkitClipPath = v; el.style.clipPath = v; };
 
 function paintGlass() {
   const g = glass;
