@@ -4,7 +4,7 @@
 /* ---------- Constants ---------- */
 
 // Change this with every release, together with VERSION in sw.js.
-const APP_VERSION = '77';
+const APP_VERSION = '78';
 const KEY = 'budgetnest.v2';
 const OLD_KEY = 'budgetnest.v1';
 const TYPES = ['expense', 'income', 'saving'];
@@ -150,7 +150,7 @@ const NOTIFY_KINDS = [
   ['savings', 'Savings to add', 'The day before money is due to go into a savings fund, on the day itself, and again if it was still not added 3 days later.'],
   ['weekreport', 'Weekly report', 'On the last evening of each week.'],
   ['report', 'Monthly report', 'On the last evening of each month.'],
-  ['plans', 'Planner reminders', 'When the month you planned to buy something arrives, and the month before.'],
+  ['plans', 'Plan reminders', 'When the month you planned to buy something arrives, and the month before.'],
   ['budget', 'Spending limits', 'When a category reaches 80% and 100% of its monthly limit.'],
   ['debts', 'Money owed', 'On the due date of money you owe or are owed.'],
   ['goals', 'Savings targets', 'When savings reach the target you set.'],
@@ -178,7 +178,8 @@ const ICONS = {
   bills: '<svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M8 3v4M16 3v4M4 10h16M9 15l2 2 4-4"/></svg>',
   reports: '<svg viewBox="0 0 24 24"><path d="M5 20V10M12 20V4M19 20v-7"/></svg>',
   savings: '<svg viewBox="0 0 24 24"><path d="M3 10l9-6 9 6M5 10v8M9.500 10v8M14.500 10v8M19 10v8M3 20h18"/></svg>',
-  planner: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg>',
+  // Dues: money coming in and going out between people.
+  planner: '<svg viewBox="0 0 24 24"><path d="M4 8h15M15 4l4 4-4 4M20 16H5M9 12l-4 4 4 4"/></svg>',
   more: '<svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>'
 };
 
@@ -300,7 +301,7 @@ function sanitize(s) {
     opening: c.type === 'saving' ? pos(c.opening) : 0,
     // The amount a savings fund is meant to reach.
     target: c.type === 'saving' ? pos(c.target) : 0,
-    // A savings fund made for a plan on the Planner, and whether the plan was bought with it: the money is then spent,
+    // A savings fund made for a plan (Savings tab, Plans), and whether the plan was bought with it: the money is then spent,
     // so the fund no longer counts in what is saved.
     ...(c.type === 'saving' && okId(c.planId) ? { planId: c.planId } : {}),
     ...(c.type === 'saving' && c.used ? { used: true } : {})
@@ -346,6 +347,8 @@ function sanitize(s) {
   out.debts = arr(s.debts).map((d) => ({
     id: d.id, kind: d.kind === 'payable' ? 'payable' : 'receivable', person: str(d.person, 60) || 'Someone', amount: pos(d.amount),
     date: isDate(d.date) ? d.date : today(), due: isDate(d.due) ? d.due : '', note: str(d.note, 120), settled: !!d.settled,
+    // txId: for money lent, the expense that lending it added.
+    ...(okId(d.txId) ? { txId: d.txId } : {}),
     // txId: the income or expense that recording this payment added.
     payments: arr(d.payments).filter((p) => isDate(p.date)).map((p) => ({ id: p.id, amount: pos(p.amount), date: p.date, ...(okId(p.txId) ? { txId: p.txId } : {}) }))
   }));
@@ -401,7 +404,8 @@ let state = load();
 const ui = {
   tab: 'home', home: 'month', saveYear: curYM().slice(0, 4), month: curYM(), filter: 'all', search: '', bar: null, bills: 'month', horizon: 12,
   rep: { period: 'month', cursor: today(), measure: 'expense' },
-  planner: 'plans',
+  // The Dues tab shows Receivable or Payable; the Savings tab shows the savings or the plans.
+  planner: 'receivable', saveView: 'funds',
   // Which list under Setup is open on its own page, if any.
   setup: null,
   // 'notices' while the full-screen list of notifications is open, and which of them were new when it was opened.
@@ -599,7 +603,7 @@ function signOutNow() {
   dropSession();
   try { localStorage.removeItem(SYNC_KEY); } catch (e) { /* ignore */ }
   resetState();
-  Object.assign(ui, { tab: 'home', home: 'month', month: curYM(), filter: 'all', search: '', bar: null, bills: 'month', planner: 'plans', setup: null, page: null });
+  Object.assign(ui, { tab: 'home', home: 'month', month: curYM(), filter: 'all', search: '', bar: null, bills: 'month', planner: 'receivable', saveView: 'funds', setup: null, page: null });
   lastTabIndex = null;
   render(); window.scrollTo(0, 0); toast('Signed out');
 }
@@ -1185,8 +1189,8 @@ const liveFunds = () => catsOf('saving').filter((c) => !c.used);
 
 // The day a plan is for. A plan from before plans had a day counts from the first of its month.
 const planDate = (p) => p.date || (p.target ? `${p.target}-01` : '');
-// Planner items whose reminder has come: their day is tomorrow, today or already past, and they are still open.
-// They are counted on the Planner tab until they are paid, received, bought or given another date.
+// Plans and dues whose reminder has come: their day is tomorrow, today or already past, and they are still open.
+// Plans are counted on the Savings tab and dues on the Dues tab until they are bought, received, paid or given another date.
 function plannerDue() {
   const until = addDays(today(), 1);
   const debts = state.debts.filter((d) => !d.settled && isDate(d.due) && d.due <= until && debtLeft(d) > 0);
@@ -1280,15 +1284,15 @@ function buildNotices() {
     const open = state.plans.filter((p) => !p.done);
     for (const p of open.filter((x) => planDate(x))) {
       const day = planDate(p);
-      const price = p.price > 0 ? `About ${fmt(p.price)}.` : 'Open the planner to see it.';
-      add('plans', `plan:${p.id}:${p.target}:before`, atHour(addMonths(p.target, -1) + '-01', 9), `${p.name} is planned for next month`, price, 'planner', 'plans');
-      add('plans', `plan:${p.id}:${day}:eve`, atHour(addDays(day, -1), 9), `${p.name} is planned for tomorrow`, price, 'planner', 'plans');
-      add('plans', `plan:${p.id}:${day}`, atHour(day, 9), `${p.name} is planned for today`, price, 'planner', 'plans');
+      const price = p.price > 0 ? `About ${fmt(p.price)}.` : 'Open Savings to see it.';
+      add('plans', `plan:${p.id}:${p.target}:before`, atHour(addMonths(p.target, -1) + '-01', 9), `${p.name} is planned for next month`, price, 'savings', 'plans');
+      add('plans', `plan:${p.id}:${day}:eve`, atHour(addDays(day, -1), 9), `${p.name} is planned for tomorrow`, price, 'savings', 'plans');
+      add('plans', `plan:${p.id}:${day}`, atHour(day, 9), `${p.name} is planned for today`, price, 'savings', 'plans');
     }
     const loose = open.filter((x) => !isYM(x.target));
     if (loose.length) {
       const names = loose.slice(0, 3).map((x) => x.name).join(', ') + (loose.length > 3 ? ` and ${loose.length - 3} more` : '');
-      for (const ym of [ymNow, addMonths(ymNow, 1)]) add('plans', `plans:${ym}`, atHour(ym + '-01', 10), 'Still on your plan list', names, 'planner', 'plans');
+      for (const ym of [ymNow, addMonths(ymNow, 1)]) add('plans', `plans:${ym}`, atHour(ym + '-01', 10), 'Still on your plan list', names, 'savings', 'plans');
     }
   }
 
@@ -1394,7 +1398,7 @@ function viewNotices() {
       <span class="emoji" aria-hidden="true">${NOTIFY_EMOJI[n.kind] || '🔔'}</span>
       <span class="row-main"><span class="row-top"><span class="name" style="white-space:normal">${esc(n.title)}</span>${fresh.has(n.id) ? '<span class="pill">New</span>' : ''}</span>
       <span class="row-sub" style="white-space:normal">${esc(n.body)}</span></span></button>`).join('')
-      : '<div class="empty">Nothing to tell you right now. Bills that are due, the monthly report, planner reminders and app updates show up here.</div>'}</div>
+      : '<div class="empty">Nothing to tell you right now. Bills that are due, the monthly report, plan reminders and app updates show up here.</div>'}</div>
     ${isGuest() ? '' : '<button class="btn ghost" style="margin-top:14px" data-act="notice-go" data-id="more">Choose what to be notified about</button>'}`;
 }
 
@@ -1419,8 +1423,9 @@ window.fetaGo = (tab, month, tx) => {
   // The only way here with Setup is the bell's "Choose what to be notified about".
   ui.setup = tab === 'more' ? 'notify' : null;
   if (tab === 'home') { ui.home = 'month'; if (isYM(month)) ui.month = month; }
-  // A planner reminder opens the list it is about.
-  if (tab === 'planner' && ['plans', 'receivable', 'payable'].includes(month)) ui.planner = month;
+  // A reminder opens the list it is about. Plans moved from the old Planner tab to Savings.
+  if (tab === 'planner' && ['receivable', 'payable'].includes(month)) ui.planner = month;
+  if ((tab === 'savings' || tab === 'planner') && month === 'plans') { ui.tab = 'savings'; ui.saveView = 'plans'; }
   if (tab === 'reports' && isYM(month)) { ui.rep.period = 'month'; ui.rep.cursor = month + '-01'; }
   // A weekly report is opened with the first day of its week.
   if (tab === 'reports' && isDate(month)) { ui.rep.period = 'week'; ui.rep.cursor = month; }
@@ -1523,9 +1528,9 @@ function fabHtml() {
   const fab = {
     home: ['add-tx', 'Add income, an expense or savings'],
     bills: ['add-bill', ui.bills === 'emi' ? 'Add an EMI' : 'Add a monthly bill'],
-    savings: ['add-saving', 'Add savings'],
+    savings: ui.saveView === 'plans' ? ['add-plan', 'Add a plan'] : ['add-saving', 'Add savings'],
     reports: ['add-tx', ADD_TITLE[ui.rep.measure]],
-    planner: ui.planner === 'plans' ? ['add-plan', 'Add a plan'] : ['add-debt', recv ? 'Add money someone owes you' : 'Add money you owe']
+    planner: ['add-debt', recv ? 'Add a receivable' : 'Add a payable']
   }[ui.tab];
   if (isGuest()) return guestCanAdd() ? '<button class="fab" data-act="add-tx" aria-label="Add an expense">+</button>' : '';
   return fab ? `<button class="fab" data-act="${fab[0]}" aria-label="${fab[1]}">+</button>` : '';
@@ -1536,17 +1541,18 @@ function render() {
   queueNotify();
   if (!state.settings.started) { app.innerHTML = viewWelcome(); return; }
   const views = { home: viewHome, bills: viewBills, savings: viewSavings, reports: viewReports, planner: viewPlanner, more: viewMore };
-  // A guest has Home and Reports, and a Setup that only holds their own profile. Bills, Savings and Planner belong to the owner.
+  // A guest has Home and Reports, and a Setup that only holds their own profile. Bills, Savings and Dues belong to the owner.
   const guest = isGuest();
   const guestTabs = ['home', 'reports', 'more'];
   if (guest && !guestTabs.includes(ui.tab)) ui.tab = 'home';
-  const tabs = [['home', 'Home'], ['bills', 'Bills'], ['savings', 'Savings'], ['reports', 'Reports'], ['planner', 'Planner'], ['more', 'Setup']]
+  const tabs = [['home', 'Home'], ['bills', 'Bills'], ['savings', 'Savings'], ['reports', 'Reports'], ['planner', 'Dues'], ['more', 'Setup']]
     .filter(([id]) => !guest || guestTabs.includes(id));
   // Invitations waiting for an answer are marked on Setup, where the profile is.
   const invites = sync.session ? share.invites.length : 0;
   const notices = ui.page === 'notices';
   const due = guest ? null : plannerDue();
-  const planned = due ? due.plans.length + due.receivable.length + due.payable.length : 0;
+  const planned = due ? due.receivable.length + due.payable.length : 0;
+  const plansDue = due ? due.plans.length : 0;
   const overdue = guest ? 0 : dueItems(curYM()).filter((it) => dueStatus(it) === 'unpaid').length;
   // Anything other than the person's own main profile is named at the top, so it is clear whose money this is.
   const shown = sync.profile && !sync.profile.main ? sync.profile : null;
@@ -1560,7 +1566,7 @@ function render() {
   lastTabIndex = index;
   // While the bar is pressed or settling, the lens is moved frame by frame from script, not by the slide below.
   const held = !!glass;
-  const tabInner = (id, label) => `${ICONS[id]}${id === 'home' && overdue ? `<i class="badge" aria-label="${overdue} unpaid">${overdue}</i>` : ''}${id === 'more' && invites ? `<i class="badge">${invites}</i>` : ''}${id === 'planner' && planned ? `<i class="badge" aria-label="${planned} due">${planned}</i>` : ''}<span>${label}</span>`;
+  const tabInner = (id, label) => `${ICONS[id]}${id === 'home' && overdue ? `<i class="badge" aria-label="${overdue} unpaid">${overdue}</i>` : ''}${id === 'more' && invites ? `<i class="badge">${invites}</i>` : ''}${id === 'planner' && planned ? `<i class="badge" aria-label="${planned} due">${planned}</i>` : ''}${id === 'savings' && plansDue ? `<i class="badge" aria-label="${plansDue} due">${plansDue}</i>` : ''}<span>${label}</span>`;
   app.innerHTML = `
     <div class="view ${slide}">${notices ? viewNotices() : profileBar + views[ui.tab]()}</div>
     ${notices ? '' : fabHtml()}
@@ -1835,11 +1841,12 @@ function viewHome() {
       <div class="name" style="white-space:normal">${fmt(carry)} was left from ${monthName(before)}</div>
       <div class="sub">It is carried over to this month for now. Tap to choose what to do with it.</div></button>` : ''}
     ${isGuest() ? '' : toPay}
-    ${!isGuest() && (recv || pay) ? `<button class="card tap" data-act="open-owed">
+    ${isGuest() ? '' : `${recv || pay ? `<button class="card tap" data-act="open-owed">
       <div class="kpis" style="margin:0;padding:0;border:0">
-        <div class="kpi"><div class="label">Owed to me</div><div class="v">${fmt(recv)}</div></div>
-        <div class="kpi"><div class="label">I owe</div><div class="v">${fmt(pay)}</div></div>
+        <div class="kpi"><div class="label">Receivable</div><div class="v">${fmt(recv)}</div></div>
+        <div class="kpi"><div class="label">Payable</div><div class="v">${fmt(pay)}</div></div>
       </div></button>` : ''}
+    <button class="btn ghost lend-btn" data-act="lend"><span aria-hidden="true">🤝</span> Lend money</button>`}
     <div class="sec-head"><h2>Transactions</h2></div>
     ${segButtons('filter', [['all', 'All'], ['expense', 'Expenses'], ['income', 'Income'], ['saving', 'Savings']], ui.filter)}
     <input type="search" id="tx-search" placeholder="Search" value="${esc(ui.search)}" aria-label="Search this month’s transactions">
@@ -1995,7 +2002,13 @@ function fundRow(c, v) {
   </button>`;
 }
 
+// Savings and Plans share the Savings tab: plans are things saved up for.
+function savingsSwitch() {
+  const due = plannerDue().plans.length;
+  return `<div class="sticky-top">${segButtons('save-view', [['funds', 'Savings'], ['plans', `Plans${due ? `<i class="seg-count">${due}</i>` : ''}`]], ui.saveView)}</div>`;
+}
 function viewSavings() {
+  if (ui.saveView === 'plans') return `<header class="top"><h1>Savings</h1></header>${savingsSwitch()}${plansBody()}`;
   const all = state.transactions.filter((t) => t.type === 'saving');
   const year = ui.saveYear;
   const inYear = all.filter((t) => t.date.startsWith(year));
@@ -2023,6 +2036,7 @@ function viewSavings() {
   const sel = ui.bar != null && buckets[ui.bar] ? buckets[ui.bar] : null;
 
   return `<header class="top"><h1>Savings</h1></header>
+    ${savingsSwitch()}
     <section class="card">
       <div class="label">Saved in total</div>
       <div class="hero-num">${fmt(total)}</div>
@@ -2435,33 +2449,36 @@ function debtRow(d) {
     </span></button>`;
 }
 
+// The plans list, shown on the Savings tab under Plans.
+function plansBody() {
+  const order = { high: 0, medium: 1, low: 2 };
+  const open = state.plans.filter((p) => !p.done).sort((a, b) => order[a.priority] - order[b.priority] || (a.target || '9999').localeCompare(b.target || '9999'));
+  const done = state.plans.filter((p) => p.done);
+  return `<section class="card"><div class="label">Planned spending</div><div class="hero-num small">${fmt(sum(open, (p) => p.price))}</div>
+      <div class="sub">${plural(open.length, 'plan')} waiting</div></section>
+    <div class="sec-head"><h2>Plans</h2><button class="link" data-act="add-plan">+ Add plan</button></div>
+    <div class="list">${open.length ? open.map(planRow).join('') : '<div class="empty">Things you want to buy or do later, such as a phone next year or a family trip.</div>'}</div>
+    ${done.length ? `<div class="sec-head"><h2>Done</h2></div><div class="list">${done.map(planRow).join('')}</div>` : ''}`;
+}
+
+// The Dues tab: money people owe you (Receivable) and money you owe (Payable).
 function viewPlanner() {
+  if (!['receivable', 'payable'].includes(ui.planner)) ui.planner = 'receivable';
   const tab = ui.planner;
   // Each list shows how many of its items are due.
   const due = plannerDue();
-  let body;
-  if (tab === 'plans') {
-    const order = { high: 0, medium: 1, low: 2 };
-    const open = state.plans.filter((p) => !p.done).sort((a, b) => order[a.priority] - order[b.priority] || (a.target || '9999') .localeCompare(b.target || '9999'));
-    const done = state.plans.filter((p) => p.done);
-    body = `<section class="card"><div class="label">Planned spending</div><div class="hero-num small">${fmt(sum(open, (p) => p.price))}</div>
-        <div class="sub">${plural(open.length, 'plan')} waiting</div></section>
-      <div class="sec-head"><h2>Plans</h2><button class="link" data-act="add-plan">+ Add plan</button></div>
-      <div class="list">${open.length ? open.map(planRow).join('') : '<div class="empty">Things you want to buy or do later, such as a phone next year or a family trip.</div>'}</div>
-      ${done.length ? `<div class="sec-head"><h2>Done</h2></div><div class="list">${done.map(planRow).join('')}</div>` : ''}`;
-  } else {
-    const list = state.debts.filter((d) => d.kind === tab);
-    const open = list.filter((d) => !d.settled);
-    const closed = list.filter((d) => d.settled);
-    const recv = tab === 'receivable';
-    body = `<section class="card"><div class="label">${recv ? 'People owe you' : 'You owe'}</div><div class="hero-num small">${fmt(debtTotal(tab))}</div>
-        <div class="sub">${plural(open.length, 'open item')}</div></section>
-      <div class="sec-head"><h2>${recv ? 'Owed to me' : 'I owe'}</h2><button class="link" data-act="add-debt">+ Add</button></div>
-      <div class="list">${open.length ? open.map(debtRow).join('') : `<div class="empty">${recv ? 'Money someone owes you, such as a loan to a friend or unpaid salary.' : 'Money you owe, such as a loan from family or a credit card balance.'}</div>`}</div>
-      ${closed.length ? `<div class="sec-head"><h2>Settled</h2></div><div class="list">${closed.map(debtRow).join('')}</div>` : ''}`;
-  }
-  return `<header class="top"><h1>Planner</h1></header>
-    <div class="sticky-top">${segButtons('planner', [['plans', 'Plans'], ['receivable', 'Owed to me'], ['payable', 'I owe']].map(([id, label]) => [id, `${label}${due[id].length ? `<i class="seg-count">${due[id].length}</i>` : ''}`]), tab)}</div>
+  const list = state.debts.filter((d) => d.kind === tab);
+  const open = list.filter((d) => !d.settled);
+  const closed = list.filter((d) => d.settled);
+  const recv = tab === 'receivable';
+  const body = `<section class="card"><div class="label">${recv ? 'Total receivable' : 'Total payable'}</div><div class="hero-num small">${fmt(debtTotal(tab))}</div>
+      <div class="sub">${plural(open.length, 'open item')}</div></section>
+    ${recv ? '<button class="btn ghost lend-btn" data-act="lend"><span aria-hidden="true">🤝</span> Lend money</button>' : ''}
+    <div class="sec-head"><h2>${recv ? 'Receivable' : 'Payable'}</h2><button class="link" data-act="add-debt">+ Add</button></div>
+    <div class="list">${open.length ? open.map(debtRow).join('') : `<div class="empty">${recv ? 'Money someone owes you, such as a loan to a friend or unpaid salary.' : 'Money you owe, such as a loan from family or a credit card balance.'}</div>`}</div>
+    ${closed.length ? `<div class="sec-head"><h2>Settled</h2></div><div class="list">${closed.map(debtRow).join('')}</div>` : ''}`;
+  return `<header class="top"><h1>Dues</h1></header>
+    <div class="sticky-top">${segButtons('planner', [['receivable', 'Receivable'], ['payable', 'Payable']].map(([id, label]) => [id, `${label}${due[id].length ? `<i class="seg-count">${due[id].length}</i>` : ''}`]), tab)}</div>
     ${body}`;
 }
 
@@ -2905,7 +2922,7 @@ function planSheet(p) {
       <label class="field"><span>What do you plan to buy or do?</span><input type="text" name="name" maxlength="60" autocomplete="off" placeholder="New phone, family trip…" value="${esc(p ? p.name : '')}" ${p ? '' : 'data-autofocus'}></label>
       <label class="field"><span>Expected cost</span><input type="text" inputmode="decimal" name="price" placeholder="0" autocomplete="off" value="${p ? p.price : ''}"></label>
       <label class="field"><span>By when (optional)</span><input type="date" name="date" value="${p ? planDate(p) : ''}"></label>
-      <p class="note">You are reminded the day before. The plan stays marked on the Planner tab until you buy it or change the date.</p>
+      <p class="note">You are reminded the day before. The plan stays marked on the Savings tab until you buy it or change the date.</p>
       <label class="field"><span>Priority</span><select name="priority">
         ${['high', 'medium', 'low'].map((v) => `<option value="${v}" ${(p ? p.priority : 'medium') === v ? 'selected' : ''}>${v[0].toUpperCase() + v.slice(1)}</option>`).join('')}</select></label>
       <label class="field"><span>Note (optional)</span><input type="text" name="note" maxlength="120" autocomplete="off" value="${esc(p ? p.note : '')}"></label>
@@ -2918,20 +2935,24 @@ function planSheet(p) {
     </form>`);
 }
 
-function debtSheet(d, kind) {
+// Adding or editing a receivable or payable. Lending money is a receivable that also adds the money lent to the
+// day's expenses, so the "lend" form is this one with its own title and wording.
+function debtSheet(d, kind, lend) {
   const k = d ? d.kind : kind;
   const recv = k === 'receivable';
-  openSheet(d ? 'Edit' : recv ? 'Money someone owes you' : 'Money you owe', `
+  const lent = lend || !!(d && d.txId);
+  openSheet(d ? 'Edit' : lend ? 'Lend money' : recv ? 'Money someone owes you' : 'Money you owe', `
     <form data-form="debt" novalidate>
-      <input type="hidden" name="id" value="${d ? d.id : ''}"><input type="hidden" name="kind" value="${k}">
-      <label class="field"><span>${recv ? 'Who owes you?' : 'Who do you owe?'}</span><input type="text" name="person" maxlength="60" autocomplete="off" value="${esc(d ? d.person : '')}" ${d ? '' : 'data-autofocus'}></label>
+      <input type="hidden" name="id" value="${d ? d.id : ''}"><input type="hidden" name="kind" value="${k}"><input type="hidden" name="lend" value="${lend ? '1' : ''}">
+      <label class="field"><span>${lent ? 'Who are you lending to?' : recv ? 'Who owes you?' : 'Who do you owe?'}</span><input type="text" name="person" maxlength="60" autocomplete="off" value="${esc(d ? d.person : '')}" ${d ? '' : 'data-autofocus'}></label>
       <label class="field"><span>Amount</span><input type="text" inputmode="decimal" name="amount" placeholder="0" autocomplete="off" value="${d ? d.amount : ''}"></label>
       <div class="two">
         <label class="field"><span>Date</span><input type="date" name="date" value="${d ? d.date : today()}"></label>
         <label class="field"><span>Due by (optional)</span><input type="date" name="due" value="${d ? d.due : ''}"></label>
       </div>
       <label class="field"><span>Note (optional)</span><input type="text" name="note" maxlength="120" autocomplete="off" value="${esc(d ? d.note : '')}"></label>
-      <button class="btn">${d ? 'Save changes' : 'Add'}</button>
+      ${lent ? '<p class="note">The money lent is added to that day’s expenses and to Receivable on the Dues tab. When it is paid back, record it there and it is added to income.</p>' : ''}
+      <button class="btn">${d ? 'Save changes' : lend ? 'Lend' : 'Add'}</button>
       ${d ? `<button type="button" class="btn danger" data-act="del-debt" data-id="${d.id}">Delete</button>` : ''}
     </form>`);
 }
@@ -3166,9 +3187,30 @@ function submitDebt(f) {
   if (!isDate(f.date)) return toast('Pick a date.');
   const data = { person, amount, date: f.date, due: isDate(f.due) ? f.due : '', note: f.note.trim() };
   const existing = f.id && state.debts.find((d) => d.id === f.id);
-  if (existing) Object.assign(existing, data);
-  else state.debts.push({ id: uid(), kind: f.kind === 'payable' ? 'payable' : 'receivable', settled: false, payments: [], ...data });
+  if (existing) {
+    Object.assign(existing, data);
+    // The expense of lending it follows the changes.
+    const tx = existing.txId && state.transactions.find((t) => t.id === existing.txId);
+    if (tx) Object.assign(tx, { amount, date: f.date, note: `Lent to ${person}` });
+    return done();
+  }
+  const debt = { id: uid(), kind: f.kind === 'payable' ? 'payable' : 'receivable', settled: false, payments: [], ...data };
+  if (f.lend && debt.kind === 'receivable') {
+    const tx = { id: uid(), created: Date.now(), type: 'expense', amount, categoryId: lentCategory().id, date: f.date, note: `Lent to ${person}`,
+      recurringId: '', emiId: '', planId: '', period: '' };
+    state.transactions.push(tx);
+    debt.txId = tx.id;
+  }
+  state.debts.push(debt);
   done();
+  if (debt.txId) toast('Added to expenses and to Receivable');
+}
+
+// The expense category money lent is filed under, made the first time money is lent.
+function lentCategory() {
+  let c = state.categories.find((x) => x.type === 'expense' && /^lent( money)?$/i.test(String(x.name).trim()));
+  if (!c) { c = { id: uid(), type: 'expense', group: 'primary', name: 'Lent money', emoji: '🤝', budget: 0, opening: 0, target: 0 }; state.categories.push(c); }
+  return c;
 }
 
 // Records money received for a debt owed to the person, or money they paid back on one they owe. It is also added to
@@ -3891,6 +3933,7 @@ const actions = {
   'del-emi': (el) => confirmSheet('Delete this EMI?', 'It stops repeating under “To pay”. Instalments you already recorded stay in your history as expenses.', 'Delete', () => { remove('emis', el.dataset.id); save(); render(); }),
 
   'planner': (el) => { ui.planner = el.dataset.id; render(); },
+  'save-view': (el) => { ui.saveView = el.dataset.id; ui.bar = null; render(); },
   'add-plan': () => planSheet(null),
   'edit-plan': (el) => { const p = find(state.plans, el); if (p) planSheet(p); },
   'del-plan': (el) => { remove('plans', el.dataset.id); done(); },
@@ -3911,6 +3954,7 @@ const actions = {
   },
 
   'add-debt': () => debtSheet(null, ui.planner === 'payable' ? 'payable' : 'receivable'),
+  'lend': () => debtSheet(null, 'receivable', true),
   'open-debt': (el) => { const d = find(state.debts, el); if (d) debtDetailSheet(d); },
   'edit-debt': (el) => { const d = find(state.debts, el); if (d) debtSheet(d); },
   // Settling a debt records whatever was still open as received or paid back today.
@@ -3921,7 +3965,15 @@ const actions = {
     d.settled = !d.settled;
     done();
   },
-  'del-debt': (el) => confirmSheet('Delete this entry?', 'It is removed along with its payment history.', 'Delete', () => { remove('debts', el.dataset.id); save(); render(); }),
+  'del-debt': (el) => {
+    const d = find(state.debts, el);
+    // Money that was lent was also added as an expense; deleting the entry takes that expense back too.
+    const lent = d && d.txId && state.transactions.some((t) => t.id === d.txId);
+    confirmSheet('Delete this entry?', lent ? 'It is removed along with its payment history and the expense of lending it.' : 'It is removed along with its payment history.', 'Delete', () => {
+      if (lent) remove('transactions', d.txId);
+      remove('debts', el.dataset.id); save(); render();
+    });
+  },
   'del-debtpay': (el) => {
     const d = find(state.debts, el);
     if (!d) return;
