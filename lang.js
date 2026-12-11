@@ -131,6 +131,12 @@ const WORDS = {
   "Add a payable": ["देनदारी जोड़ें", "দেনা যোগ করুন"],
   "Lend money": ["उधार दें", "ধার দিন"],
   "Lend": ["उधार दें", "ধার দিন"],
+  "Pay from savings": ["बचत से भुगतान करें", "সঞ্চয় থেকে পরিশোধ করুন"],
+  "Take it from": ["किस बचत से", "কোন সঞ্চয় থেকে"],
+  "The money comes out of this savings fund, so it does not reduce what you have left this month.": ["पैसा इस बचत से निकलता है, इसलिए इस महीने बचे पैसे में से कम नहीं होता।", "টাকাটা এই সঞ্চয় থেকে যায়, তাই এ মাসে হাতে থাকা টাকা কমে না।"],
+  "From savings": ["बचत से", "সঞ্চয় থেকে"],
+  "Expense added, paid from savings": ["खर्च जोड़ा गया, बचत से भुगतान", "খরচ যোগ হয়েছে, সঞ্চয় থেকে পরিশোধ"],
+  "Pick the savings to pay from.": ["जिस बचत से भुगतान करना है, उसे चुनें।", "কোন সঞ্চয় থেকে দেবেন, বেছে নিন।"],
   "Lent money to someone? Track it here": ["किसी को उधार दिया? यहाँ दर्ज करें", "কাউকে ধার দিয়েছেন? এখানে লিখে রাখুন"],
   "Who are you lending to?": ["आप किसे उधार दे रहे हैं?", "কাকে ধার দিচ্ছেন?"],
   "The money lent is added to that day’s expenses and to Receivable on the Dues tab. When it is paid back, record it there and it is added to income.": ["उधार दी गई रकम उस दिन के खर्च में और बकाया टैब पर लेनदारी में जुड़ जाती है। जब यह लौटाई जाए, तो वहीं दर्ज करें, यह आय में जुड़ जाएगी।", "ধার দেওয়া টাকা সেদিনের খরচে এবং পাওনা-দেনা ট্যাবের পাওনায় যোগ হয়। টাকা ফেরত পেলে সেখানে লিখুন, তা আয়ে যোগ হবে।"],
@@ -712,6 +718,9 @@ const WORDS = {
 };
 
 const PATTERNS = {
+  // Paying from savings
+  "# {0} from savings": ["{0} बचत से", "{0} সঞ্চয় থেকে"],
+  "Only {0} is saved in {1}.": ["{1} में केवल {0} बचा है।", "{1}-এ মাত্র {0} জমা আছে।"],
   // Saving up for a plan
   "{0} saved of {1}": ["{1} में से {0} बचाया", "{1}-এর মধ্যে {0} জমা হয়েছে"],
   "🎯 {0} saved, enough to buy it": ["🎯 {0} बचाया, खरीदने के लिए काफ़ी है", "🎯 {0} জমা হয়েছে, কেনার জন্য যথেষ্ট"],

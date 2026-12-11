@@ -4,7 +4,7 @@
 /* ---------- Constants ---------- */
 
 // Change this with every release, together with VERSION in sw.js.
-const APP_VERSION = '79';
+const APP_VERSION = '80';
 const KEY = 'budgetnest.v2';
 const OLD_KEY = 'budgetnest.v1';
 const TYPES = ['expense', 'income', 'saving'];
@@ -310,6 +310,8 @@ function sanitize(s) {
     id: t.id, type: type(t.type), amount: Math.abs(num(t.amount)), categoryId: ref(t.categoryId), date: t.date,
     note: str(t.note, 120), created: num(t.created), recurringId: ref(t.recurringId), emiId: ref(t.emiId),
     planId: ref(t.planId), period: isPeriod(t.period) ? t.period : '',
+    // Set on an expense paid from savings: the savings fund the money came out of.
+    ...(okId(t.fundId) && type(t.type) === 'expense' ? { fundId: t.fundId } : {}),
     // Set on an expense a guest added: who it was.
     ...(okId(t.by) ? { by: t.by, byName: str(t.byName, 40) } : {})
   }));
@@ -1061,11 +1063,15 @@ const cat = (id) => state.categories.find((c) => c.id === id) || null;
 const catsOf = (type) => state.categories.filter((c) => c.type === type);
 const catLabel = (c) => (c ? `${c.emoji ? c.emoji + ' ' : ''}${c.name}` : 'Uncategorised');
 
+// An expense paid from savings still counts as spending (its category, reports), but the money came out of savings,
+// so it is added back to what the month has left. fromSavings is how much of the expenses was paid that way.
+const paidFromSavings = (x) => x.type === 'expense' && !!x.fundId;
 function totalsOf(list) {
-  const t = { income: 0, expense: 0, saving: 0 };
-  for (const x of list) t[x.type] += x.amount;
+  const t = { income: 0, expense: 0, saving: 0, fromSavings: 0 };
+  for (const x of list) { t[x.type] += x.amount; if (paidFromSavings(x)) t.fromSavings += x.amount; }
   for (const k of TYPES) t[k] = r3(t[k]);
-  t.balance = r3(t.income - t.expense - t.saving);
+  t.fromSavings = r3(t.fromSavings);
+  t.balance = r3(t.income - t.expense - t.saving + t.fromSavings);
   return t;
 }
 const txInMonth = (ym) => state.transactions.filter((t) => t.date.startsWith(ym));
@@ -1079,7 +1085,7 @@ function carryInto(ym) {
   const sums = {};
   for (const t of state.transactions) {
     const m = t.date.slice(0, 7);
-    if (m >= from && m < ym) sums[m] = (sums[m] || 0) + (t.type === 'income' ? t.amount : -t.amount);
+    if (m >= from && m < ym && !paidFromSavings(t)) sums[m] = (sums[m] || 0) + (t.type === 'income' ? t.amount : -t.amount);
   }
   let carry = 0;
   for (let m = from; m < ym; m = addMonths(m, 1)) carry = Math.max(0, r3(carry + (sums[m] || 0)));
@@ -1173,7 +1179,8 @@ const debtLeft = (d) => (d.settled ? 0 : Math.max(0, r3(d.amount - debtPaid(d)))
 const debtTotal = (kind) => sum(state.debts.filter((d) => d.kind === kind), debtLeft);
 
 // Every plan has a savings fund of its own, with the plan's cost as its target, so money can be set aside for it.
-const savedIn = (c) => (c ? r3(sum(state.transactions.filter((t) => t.type === 'saving' && t.categoryId === c.id), (t) => t.amount) + (c.opening || 0)) : 0);
+const savedIn = (c) => (c ? r3(sum(state.transactions.filter((t) => t.type === 'saving' && t.categoryId === c.id), (t) => t.amount) + (c.opening || 0)
+  - sum(state.transactions.filter((t) => paidFromSavings(t) && t.fundId === c.id), (t) => t.amount)) : 0);
 const planFund = (p) => (p.fundId && cat(p.fundId) && cat(p.fundId).type === 'saving' ? cat(p.fundId) : null);
 function ensurePlanFund(p) {
   let c = planFund(p);
@@ -1642,7 +1649,7 @@ function txRow(t) {
   const c = cat(t.categoryId);
   const title = t.note || (c ? c.name : 'Uncategorised');
   const talk = share.comments.filter((x) => x.tx_id === t.id).length;
-  const tags = [t.type === 'saving' ? 'Savings' : '', t.note && c ? c.name : '', t.emiId ? 'EMI' : t.recurringId ? 'Repeating' : '', t.byName ? `Added by ${t.byName}` : '', talk ? `💬 ${talk}` : ''].filter(Boolean).join(' · ');
+  const tags = [t.type === 'saving' ? 'Savings' : '', t.note && c ? c.name : '', paidFromSavings(t) ? 'From savings' : '', t.emiId ? 'EMI' : t.recurringId ? 'Repeating' : '', t.byName ? `Added by ${t.byName}` : '', talk ? `💬 ${talk}` : ''].filter(Boolean).join(' · ');
   return `<button class="row" data-act="edit-tx" data-id="${t.id}">
     <span class="emoji" aria-hidden="true">${esc((c && c.emoji) || (t.type === 'income' ? '💰' : t.type === 'saving' ? '🏦' : '•'))}</span>
     <span class="row-main">
@@ -1766,7 +1773,7 @@ function viewHomeYear() {
       <div class="label">Left this year</div>
       <div class="hero-num ${t.balance < 0 ? 'neg' : ''}">${fmt(t.balance)}</div>
       <div class="sub">Income minus expenses and savings${active.length ? ` · about ${fmt(Math.round(t.expense / active.length))} spent a month` : ''}</div>
-      </div>${spendRing(t.income, t.expense)}</div>
+      </div>${spendRing(t.income, r3(t.expense - t.fromSavings))}</div>
       <div class="kpis three" style="margin-top:14px">
         <div class="kpi"><div class="label">Income</div><div class="v">${fmt(t.income)}</div></div>
         <div class="kpi"><div class="label">Expenses</div><div class="v">${fmt(t.expense)}</div></div>
@@ -1829,10 +1836,10 @@ function viewHome() {
       <div class="label">Left this month</div>
       <div class="hero-num ${left < 0 ? 'neg' : ''}">${fmt(left)}</div>
       <div class="sub">${carry ? `Income minus expenses and savings, plus ${fmt(carry)} carried over from ${monthName(before)}` : 'Income minus expenses and savings'}</div>
-      </div>${spendRing(r3(t.income + carry), t.expense)}</div>
+      </div>${spendRing(r3(t.income + carry), r3(t.expense - t.fromSavings))}</div>
       <div class="kpis three" style="margin-top:14px">
         <div class="kpi"><div class="label">Income</div><div class="v">${fmt(t.income)}</div>${carry ? `<div class="s">+ ${fmt(carry)} carried over</div>` : ''}</div>
-        <div class="kpi"><div class="label">Expenses</div><div class="v">${fmt(t.expense)}</div></div>
+        <div class="kpi"><div class="label">Expenses</div><div class="v">${fmt(t.expense)}</div>${t.fromSavings ? `<div class="s">${fmt(t.fromSavings)} from savings</div>` : ''}</div>
         <div class="kpi"><div class="label">Savings</div><div class="v">${fmt(t.saving)}</div></div>
       </div>
       ${carry && decided && !isGuest() ? `<button class="link" style="margin-top:8px" data-act="leftover-open" data-id="${before}">Change what happens to the carried-over money</button>` : ''}
@@ -2016,7 +2023,8 @@ function viewSavings() {
   const usedIds = new Set(catsOf('saving').filter((c) => c.used).map((c) => c.id));
   const kept = all.filter((t) => !usedIds.has(t.categoryId));
   const opening = sum(liveFunds(), (c) => c.opening || 0);
-  const total = r3(sum(kept, (t) => t.amount) + opening);
+  const spentFrom = state.transactions.filter((t) => paidFromSavings(t) && !usedIds.has(t.fundId));
+  const total = r3(sum(kept, (t) => t.amount) + opening - sum(spentFrom, (t) => t.amount));
   const yearTotal = sum(inYear, (t) => t.amount);
   const thisMonth = sum(all.filter((t) => t.date.startsWith(curYM())), (t) => t.amount);
   const monthsUsed = new Set(inYear.map((t) => t.date.slice(0, 7))).size;
@@ -2075,7 +2083,7 @@ function viewSavings() {
       <div class="x-axis"><span>${monthNameOf(1).slice(0, 3)}</span><span>${monthNameOf(12).slice(0, 3)}</span></div>
     </section>
     <div class="sec-head"><h2>Entries in ${year}</h2></div>
-    ${txGroups(inYear, `No savings recorded in ${year}.`)}`;
+    ${txGroups([...inYear, ...spentFrom.filter((t) => t.date.startsWith(year))], `No savings recorded in ${year}.`)}`;
 }
 
 /* ---------- Reports ---------- */
@@ -2616,6 +2624,7 @@ function txSheet(tx, preset = {}) {
         <label class="field"><span>Category</span><select name="categoryId">${catOptions(type, v.categoryId)}${guest ? '' : NEW_CAT_OPTION}</select></label>
         <label class="field"><span>Date</span><input type="date" name="date" value="${date}"></label>
       </div>
+      ${!guest && !linked && !v.planId ? fromSavingsBlock(type, tx) : ''}
       <div class="newcat hidden" data-newcat>
         <label class="field"><span>New category name</span><input type="text" name="newCatName" maxlength="40" autocomplete="off"></label>
         <div class="field"><span>Icon</span><div class="emoji-pick" role="radiogroup" aria-label="Icon">${CAT_ICONS.map((e) =>
@@ -2628,6 +2637,22 @@ function txSheet(tx, preset = {}) {
       ${tx ? `<button type="button" class="btn danger" data-act="del-tx" data-id="${tx.id}">Delete</button>` : ''}
       ${bill ? billBlock(bill) : ''}
     </form>${commentsBlock(tx)}`);
+}
+
+// For an expense: pay it from a savings fund instead of from the month's money. Only funds with money in them are
+// offered (and the fund an expense already used). Shown only while the form is for an expense.
+function fromSavingsBlock(type, tx) {
+  const own = tx && paidFromSavings(tx) ? tx : null;
+  const funds = liveFunds().filter((c) => savedIn(c) > 0 || (own && own.fundId === c.id));
+  if (!funds.length) return '';
+  const room = (c) => r3(savedIn(c) + (own && own.fundId === c.id ? own.amount : 0));
+  return `<div class="${type === 'expense' ? '' : 'hidden'}" data-from-savings>
+    <label class="check"><input type="checkbox" name="fromSavings" value="1" ${own ? 'checked' : ''}><span>Pay from savings</span></label>
+    <div class="${own ? '' : 'hidden'}" data-fund-pick>
+      <label class="field"><span>Take it from</span><select name="fundId">${funds.map((c) => `<option value="${c.id}" ${own && own.fundId === c.id ? 'selected' : ''}>${esc(catLabel(c))} · ${fmt(room(c))}</option>`).join('')}</select></label>
+      <p class="note">The money comes out of this savings fund, so it does not reduce what you have left this month.</p>
+    </div>
+  </div>`;
 }
 
 // Asks what to do with the money a month ended with. Until this is answered, it is carried over to the next month.
@@ -3017,8 +3042,15 @@ function submitTx(f) {
     }
   }
   const data = { type: f.type, amount, categoryId: c && c.type === f.type ? c.id : '', date: f.date, note: f.note.trim(),
-    recurringId: f.recurringId || '', emiId: f.emiId || '', planId: f.planId || '', period: f.period || '' };
+    recurringId: f.recurringId || '', emiId: f.emiId || '', planId: f.planId || '', period: f.period || '', fundId: '' };
   const existing = f.id && state.transactions.find((t) => t.id === f.id);
+  if (f.type === 'expense' && f.fromSavings && f.fundId) {
+    const fund = liveFunds().find((x) => x.id === f.fundId);
+    if (!fund) return toast('Pick the savings to pay from.');
+    const room = r3(savedIn(fund) + (existing && existing.fundId === fund.id ? existing.amount : 0));
+    if (amount > room) return toast(`Only ${fmt(room)} is saved in ${fund.name}.`, 5000);
+    data.fundId = fund.id;
+  }
   if (existing) Object.assign(existing, data);
   else state.transactions.push({ id: uid(), created: Date.now(), ...data });
   if (data.planId) {
@@ -3037,7 +3069,7 @@ function submitTx(f) {
     }
   }
   done();
-  toast(existing ? 'Saved' : `${TYPE_LABEL[f.type]} added`);
+  toast(existing ? 'Saved' : data.fundId ? 'Expense added, paid from savings' : `${TYPE_LABEL[f.type]} added`);
 }
 
 function submitCat(f) {
@@ -4290,6 +4322,13 @@ document.addEventListener('change', (e) => {
     if (box) box.classList.add('hidden');
     const label = $('[data-note-label]', form);
     if (label) { label.textContent = NOTE_LABEL[el.value]; form.elements.note.placeholder = NOTE_HINT[el.value]; }
+    const fromSav = $('[data-from-savings]', form);
+    if (fromSav) {
+      fromSav.classList.toggle('hidden', el.value !== 'expense');
+      if (el.value !== 'expense') { form.elements.fromSavings.checked = false; $('[data-fund-pick]', form).classList.add('hidden'); }
+    }
+  } else if (form && el.name === 'fromSavings') {
+    $('[data-fund-pick]', form).classList.toggle('hidden', !el.checked);
   } else if (form && form.dataset.form === 'fund' && (el.name === 'every' || el.name === 'amountKind')) {
     syncFundForm(form);
   } else if (form && form.dataset.form === 'rec' && el.name === 'frequency') {
