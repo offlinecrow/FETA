@@ -655,3 +655,28 @@ div.row:active { background: none; }
 .lend-row .btn + .btn { margin-top: 0; }
 .lend-links { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: -4px 0 14px; }
 .lend-links .link { font-size: 14px; }
+
+/* Every switch lifts into the same glass lens as the tab bar while pressed. The script adds .js to the capsule and puts a
+   copy of the choices inside it, in the accent colour, magnified as the lens lifts; the capsule then sits above the
+   choices, whose own text is hidden under it. */
+.seg-pill.js {
+  z-index: 2; overflow: hidden; transition: none; font-style: normal;
+  --rest: clamp(0, calc(1 - 4 * var(--lift, 0)), 1);
+  background: color-mix(in srgb, var(--glass-pill) calc(100% * var(--rest)), transparent);
+  box-shadow: inset 0 1px 1px color-mix(in srgb, var(--glass-pill-edge) calc(100% * var(--rest)), transparent), 0 2px 10px rgb(0 0 0 / calc(.1 * var(--rest)));
+  filter: drop-shadow(0 3px 6px rgb(0 0 0 / calc(.18 * var(--lift, 0))));
+}
+.seg-pill.js::before, .seg-pill.js::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; }
+.seg-pill.js::before { z-index: -1; background: linear-gradient(180deg, rgb(0 0 0 / calc(.06 * var(--lift, 0))), transparent 15px), rgb(255 255 255 / calc(.11 * var(--lift, 0))); }
+.seg-pill.js::after {
+  z-index: 1; opacity: var(--lift, 0);
+  box-shadow:
+    inset 1px 1.2px .6px rgba(255, 255, 255, .7), inset -1px -1.2px .6px rgba(255, 255, 255, .4),
+    inset 0 0 0 .5px var(--tb-lens-line),
+    inset 0 2.5px 2px -1.5px rgba(255, 120, 150, .45), inset 0 -2.5px 2px -1.5px rgba(110, 170, 255, .45),
+    inset 2.5px 0 2px -1.5px rgba(255, 200, 110, .3), inset -2.5px 0 2px -1.5px rgba(150, 120, 255, .3);
+}
+.seg-pill .lens-row { position: absolute; left: 0; top: 0; display: grid; transform-origin: 0 0; pointer-events: none; padding: 0; border-radius: 0; font-size: inherit; }
+.seg-pill .lens-row > * { position: static; display: block; margin: 0; color: var(--accent); font-weight: 650; background: none; box-shadow: none; }
+.seg-pill .lens-row > label > span { color: var(--accent); font-weight: 650; background: none; box-shadow: none; }
+.seg { will-change: transform; }

@@ -4,7 +4,7 @@
 /* ---------- Constants ---------- */
 
 // Change this with every release, together with VERSION in sw.js.
-const APP_VERSION = '81';
+const APP_VERSION = '82';
 const KEY = 'budgetnest.v2';
 const OLD_KEY = 'budgetnest.v1';
 const TYPES = ['expense', 'income', 'saving'];
@@ -4111,12 +4111,13 @@ document.addEventListener('click', (e) => {
   if (fn) fn(el);
 });
 
-// The tab bar, made to behave like iOS 27's Liquid Glass tab bar (springs and sizes from measurements of the real one).
-// Touching the bar lifts the capsule under the open tab into a clear glass lens, 8 points bigger on every side, that
-// magnifies what is under it by 16% and shows it in the accent colour. The bar swells a little towards the finger and a
-// soft light follows the fingertip. Sliding moves the lens with the finger, stretching it when moved fast; letting go
-// opens the tab under it and the lens springs back into the capsule. A plain tap does the same. The bar handles the
-// press itself, so the click that follows is ignored; a keyboard still opens tabs by click.
+// The tab bar and every switch in the app (Month/Year report, All/Expenses/Income, Receivable/Payable, the type of an
+// entry...) behave like iOS 27's Liquid Glass tab bar (springs and sizes from measurements of the real one).
+// Touching one lifts the capsule under the chosen item into a clear glass lens, 8 points bigger on every side, that
+// magnifies what is under it by 16% and shows it in the accent colour. The bar or switch swells a little towards the
+// finger, and under the tab bar a soft light follows the fingertip. Sliding moves the lens with the finger, stretching
+// it when moved fast; letting go chooses the item under it and the lens springs back into the capsule. A plain tap does
+// the same. The press is handled here, so the click that follows is ignored; a keyboard still chooses by click.
 const GLASS = {
   grow: 8,          // the lens outgrows the capsule by this much on each side
   magnify: 0.16,    // what is under the lifted lens is shown this much bigger
@@ -4136,35 +4137,74 @@ function stepSpring(s, dt) {
 }
 const springAtRest = (s, eps) => Math.abs(s.x - s.to) < eps && Math.abs(s.v) < eps * 20;
 let glass = null;
-let ignoreTabClick = 0;
+let ignoreGlassClick = 0;
 const reduceMotion = () => window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-// Positions are in pixels from the first tab; the script needs the distance between tabs and the size of the row.
+// The tab bar's sizes, which its stylesheet also uses to place the capsule and the copy of the tabs inside it.
 function measureTabBar() {
   const bar = $('.tabbar-in');
   if (!bar) return null;
   const row = bar.querySelector('.tab-row');
-  const tabs = row.children;
-  const m = { n: tabs.length, w: tabs[0].offsetWidth, h: tabs[0].offsetHeight, step: tabs.length > 1 ? tabs[1].offsetLeft - tabs[0].offsetLeft : 0, rowW: row.offsetWidth, rowH: row.offsetHeight };
-  bar.style.setProperty('--step', `${m.step}px`);
-  bar.style.setProperty('--row-w', `${m.rowW}px`);
-  bar.style.setProperty('--row-h', `${m.rowH}px`);
-  return m;
+  bar.style.setProperty('--step', `${row.children.length > 1 ? row.children[1].offsetLeft - row.children[0].offsetLeft : 0}px`);
+  bar.style.setProperty('--row-w', `${row.offsetWidth}px`);
+  bar.style.setProperty('--row-h', `${row.offsetHeight}px`);
+  return bar;
 }
 window.addEventListener('resize', () => { if (!glass) measureTabBar(); });
 
-// The real tabs are hidden under the lens, where their magnified copy is shown instead.
-function lensHole(m, x, y, w, h) {
-  const r = h / 2, f = (v) => v.toFixed(1);
-  const d = `M0 0H${f(m.rowW)}V${f(m.rowH)}H0Z M${f(x + r)} ${f(y)}H${f(x + w - r)}A${f(r)} ${f(r)} 0 0 1 ${f(x + w - r)} ${f(y + h)}H${f(x + r)}A${f(r)} ${f(r)} 0 0 1 ${f(x + r)} ${f(y)}Z`;
-  return `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' width='${m.rowW}' height='${m.rowH}'><path fill-rule='evenodd' d='${d}'/></svg>`)}")`;
+// A switch has no copy of its items in its capsule until it is pressed: the copy is made here, lined up with the
+// items, with nothing in it that can be clicked or sent with a form.
+function switchCopy(pill, items) {
+  const copy = document.createElement('span');
+  copy.className = 'lens-row';
+  const first = items[0], last = items[items.length - 1];
+  copy.style.width = `${last.offsetLeft + last.offsetWidth - first.offsetLeft}px`;
+  copy.style.height = `${first.offsetHeight}px`;
+  copy.style.gridTemplateColumns = `repeat(${items.length}, ${first.offsetWidth}px)`;
+  copy.style.columnGap = `${items.length > 1 ? items[1].offsetLeft - first.offsetLeft - first.offsetWidth : 0}px`;
+  for (const it of items) {
+    const c = it.cloneNode(true);
+    for (const a of ['data-act', 'data-id', 'aria-pressed', 'id', 'for']) c.removeAttribute(a);
+    for (const x of c.querySelectorAll('input, [id]')) x.tagName === 'INPUT' ? x.remove() : x.removeAttribute('id');
+    c.tabIndex = -1;
+    copy.append(c);
+  }
+  pill.append(copy);
+  return copy;
 }
+
+// The parts the glass moves. They are looked up again every frame, as choosing a tab or a switch redraws the page.
+function glassParts(g) {
+  const box = g.find();
+  if (!box) return null;
+  if (g.bar) {
+    const row = box.querySelector('.tab-row'), pill = box.querySelector('.tab-pill');
+    return { box, pill, row, items: [...row.children], copy: pill.firstElementChild, glow: box.querySelector('.tab-glow') };
+  }
+  const pill = box.querySelector(':scope > .seg-pill');
+  if (!pill) return null;
+  const items = [...box.children].filter((x) => x !== pill);
+  return { box, pill, row: null, items, copy: pill.querySelector('.lens-row') || switchCopy(pill, items), glow: null };
+}
+function measureGlass(p) {
+  const a = p.items[0];
+  return { n: p.items.length, w: a.offsetWidth, h: a.offsetHeight, step: p.items.length > 1 ? p.items[1].offsetLeft - a.offsetLeft : 0 };
+}
+
+// The real items are hidden under the lens, where their magnified copy is shown instead: a mask with a lens-shaped
+// hole, over the whole tab row or over each item of a switch.
+function lensHole(W, H, x, y, w, h) {
+  const r = h / 2, f = (v) => v.toFixed(1);
+  const d = `M0 0H${f(W)}V${f(H)}H0Z M${f(x + r)} ${f(y)}H${f(x + w - r)}A${f(r)} ${f(r)} 0 0 1 ${f(x + w - r)} ${f(y + h)}H${f(x + r)}A${f(r)} ${f(r)} 0 0 1 ${f(x + r)} ${f(y)}Z`;
+  return `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' width='${f(W)}' height='${f(H)}'><path fill-rule='evenodd' d='${d}'/></svg>`)}")`;
+}
+const setMask = (el, v) => { el.style.webkitMaskImage = v; el.style.maskImage = v; };
 
 function paintGlass() {
   const g = glass;
-  const bar = $('.tabbar-in');
-  if (!g || !bar) return;
-  const pill = bar.querySelector('.tab-pill'), copy = pill.firstElementChild, row = bar.querySelector('.tab-row'), glow = bar.querySelector('.tab-glow');
+  const p = g && glassParts(g);
+  if (!p) return;
+  const { box, pill, copy } = p;
   pill.classList.add('js');
   const m = g.m, lift = Math.max(0, g.lift.x), st = g.stretch.x;
   // Fast slides stretch the lens up to 12% wider and 16% flatter.
@@ -4175,31 +4215,33 @@ function paintGlass() {
   pill.style.height = `${h}px`;
   pill.style.transform = `translate(${left}px, ${top}px)`;
   pill.style.setProperty('--lift', lift.toFixed(3));
-  // The copy is placed so that, magnified about the lens centre, it lines up with the tabs under the lens.
+  // The copy is placed so that, magnified about the lens centre, it lines up with the items under the lens.
   const k = 1 + GLASS.magnify * lift, cx = w / 2, cy = h / 2;
   copy.style.transform = `translate(${cx - k * (left + cx)}px, ${cy - k * (top + cy)}px) scale(${k})`;
-  const hole = lift > 0.01 ? lensHole(m, left + 1, top + 1, w - 2, h - 2) : '';
-  row.style.webkitMaskImage = hole;
-  row.style.maskImage = hole;
-  bar.style.transform = g.swell.x > 1.0005 ? `scale(${g.swell.x})` : '';
-  bar.style.transformOrigin = `${g.originX}px 50%`;
-  const gs = 1 + Math.max(0, g.glowGrow.x);
-  glow.style.opacity = (GLASS.glowAlpha * Math.max(0, g.glow.x)).toFixed(3);
-  glow.style.transform = `translate(${g.fingerX + 4 - GLASS.glow / 2}px, ${m.h / 2 + 4 - GLASS.glow / 2}px) scale(${gs})`;
+  const on = lift > 0.01;
+  if (p.row) setMask(p.row, on ? lensHole(p.row.offsetWidth, p.row.offsetHeight, left + 1, top + 1, w - 2, h - 2) : '');
+  else p.items.forEach((it, i) => setMask(it, on && Math.abs(left + w / 2 - (i * m.step + m.w / 2)) < (w + m.w) / 2 ? lensHole(m.w, m.h, left + 1 - i * m.step, top + 1, w - 2, h - 2) : ''));
+  box.style.transform = g.swell.x > 1.0005 ? `scale(${g.swell.x})` : '';
+  box.style.transformOrigin = `${g.originX}px 50%`;
+  if (p.glow) {
+    p.glow.style.opacity = (GLASS.glowAlpha * Math.max(0, g.glow.x)).toFixed(3);
+    p.glow.style.transform = `translate(${g.fingerX + 4 - GLASS.glow / 2}px, ${m.h / 2 + 4 - GLASS.glow / 2}px) scale(${1 + Math.max(0, g.glowGrow.x)})`;
+  }
 }
 
-// Hands the bar back to the stylesheet once everything has come to rest, exactly where the stylesheet puts it.
+// Hands the bar or switch back to the stylesheet once everything has come to rest, exactly where the stylesheet puts it.
 function restGlass() {
+  const g = glass;
   glass = null;
-  const bar = $('.tabbar-in');
-  if (!bar) return;
-  const pill = bar.querySelector('.tab-pill'), row = bar.querySelector('.tab-row'), glow = bar.querySelector('.tab-glow');
-  for (const p of ['width', 'height', 'transform', '--lift']) pill.style.removeProperty(p);
-  pill.firstElementChild.style.removeProperty('transform');
-  for (const p of ['-webkit-mask-image', 'mask-image']) row.style.removeProperty(p);
-  for (const p of ['transform', 'transform-origin']) bar.style.removeProperty(p);
-  glow.style.removeProperty('opacity');
-  glow.style.removeProperty('transform');
+  const p = g && glassParts(g);
+  if (!p) return;
+  const { box, pill } = p;
+  for (const k of ['width', 'height', 'transform', '--lift']) pill.style.removeProperty(k);
+  if (g.bar) p.copy.style.removeProperty('transform');
+  else p.copy.remove();
+  for (const el of p.row ? [p.row] : p.items) setMask(el, '');
+  for (const k of ['transform', 'transform-origin']) box.style.removeProperty(k);
+  if (p.glow) { p.glow.style.removeProperty('opacity'); p.glow.style.removeProperty('transform'); }
   void pill.offsetWidth;
   pill.classList.remove('js');
 }
@@ -4225,7 +4267,7 @@ function glassFrame(t) {
 function aimGlass(clientX) {
   const g = glass, m = g.m;
   const raw = clientX - g.rowLeft - m.w / 2, max = m.step * (m.n - 1);
-  // Past the first or last tab the lens only follows a third of the way, like a rubber band.
+  // Past the first or last item the lens only follows a third of the way, like a rubber band.
   g.pos.to = raw < 0 ? raw / 3 : raw > max ? max + (raw - max) / 3 : raw;
   g.fingerX = clientX - g.rowLeft;
   const near = m.step ? Math.round(Math.max(0, Math.min(max, raw)) / m.step) : 0;
@@ -4235,29 +4277,45 @@ function aimGlass(clientX) {
   }
 }
 
+// Which item of a bar or switch is chosen now.
+const chosenIndex = (p) => p.items.findIndex((it) => it.classList.contains('on') || !!it.querySelector('input:checked'));
+
 document.addEventListener('pointerdown', (e) => {
-  const bar = e.target.closest && e.target.closest('.tabbar-in');
-  if (!bar || e.button > 0 || !e.isPrimary || reduceMotion()) return;
-  const m = measureTabBar();
-  if (!m || !m.n) return;
-  const row = bar.querySelector('.tab-row').getBoundingClientRect();
-  const pill = bar.querySelector('.tab-pill').getBoundingClientRect();
-  if (glass) cancelAnimationFrame(glass.raf);
-  const from = glass ? glass.pos.x : pill.left + pill.width / 2 - row.left - m.w / 2;
+  if (e.button > 0 || !e.isPrimary || reduceMotion() || !e.target.closest) return;
+  const bar = e.target.closest('.tabbar-in');
+  const seg = !bar && e.target.closest('.seg');
+  if (!bar && !seg) return;
+  if (seg && (!seg.querySelector(':scope > .seg-pill') || seg.closest('.sheet[inert]'))) return;
+  // A switch is found again after the page is redrawn by the button it is made of (or stays the same element, for the
+  // choices in a form).
+  const act = seg && seg.querySelector(':scope > button[data-act]') ? seg.querySelector(':scope > button[data-act]').dataset.act : '';
+  const find = bar ? () => $('.tabbar-in')
+    : act ? () => { const b = document.querySelector(`.seg > button[data-act="${act}"]`); return b ? b.parentElement : null; }
+      : () => (seg.isConnected ? seg : null);
+  if (bar) measureTabBar();
   const old = glass;
-  glass = {
-    m, rowLeft: row.left, down: true, moved: false, x0: e.clientX, near: -1, t: performance.now(), downAt: performance.now(), dropAt: Infinity,
+  if (old) { cancelAnimationFrame(old.raf); if (old.find() !== (bar || seg)) { glass = old; restGlass(); } }
+  const draft = { bar: !!bar, find };
+  const p = glassParts(draft);
+  if (!p || !p.items.length) return;
+  const m = measureGlass(p);
+  const first = p.items[0].getBoundingClientRect();
+  const pillBox = p.pill.getBoundingClientRect();
+  const same = old && old.find() === p.box;
+  const from = same ? old.pos.x : pillBox.left + pillBox.width / 2 - first.left - m.w / 2;
+  glass = Object.assign(draft, {
+    m, rowLeft: first.left, down: true, moved: false, x0: e.clientX, near: -1, t: performance.now(), downAt: performance.now(), dropAt: Infinity,
     // The lens first springs to the finger (0.4 s, slight bounce), then follows it closely once it slides.
-    pos: Object.assign(spring(from, 0.4, 0.85), old ? { v: old.pos.v } : {}),
-    lift: Object.assign(spring(0, 0.25, 1), old ? { x: old.lift.x, v: old.lift.v } : {}),
-    swell: Object.assign(spring(1, 0.356, 0.593), old ? { x: old.swell.x, v: old.swell.v } : {}),
+    pos: Object.assign(spring(from, 0.4, 0.85), same ? { v: old.pos.v } : {}),
+    lift: Object.assign(spring(0, 0.25, 1), same ? { x: old.lift.x, v: old.lift.v } : {}),
+    swell: Object.assign(spring(1, 0.356, 0.593), same ? { x: old.swell.x, v: old.swell.v } : {}),
     stretch: spring(0, 0.3, 1),
     glow: spring(0, 0.1, 1),
     glowGrow: spring(0, 0.5, 1),
-    originX: e.clientX - bar.getBoundingClientRect().left, fingerX: 0, lastTo: from
-  };
+    originX: e.clientX - p.box.getBoundingClientRect().left, fingerX: 0, lastTo: from
+  });
   glass.lift.to = 1;
-  glass.swell.to = 1 + GLASS.swell / bar.offsetWidth;
+  glass.swell.to = 1 + GLASS.swell / p.box.offsetWidth;
   glass.glow.to = 1;
   aimGlass(e.clientX);
   glass.start = glass.near;
@@ -4269,7 +4327,7 @@ document.addEventListener('pointermove', (e) => {
   if (!g || !g.down || !e.isPrimary) return;
   if (!g.moved && Math.abs(e.clientX - g.x0) > GLASS.scrub) { g.moved = true; tune(g.pos, 0.196, 0.903); }
   aimGlass(e.clientX);
-  // Once the lens has left the tab it started on, the light under the finger spreads out.
+  // Once the lens has left the item it started on, the light under the finger spreads out.
   if (g.near !== g.start) g.glowGrow.to = 1;
 });
 const releaseGlass = (open) => {
@@ -4278,25 +4336,35 @@ const releaseGlass = (open) => {
   g.down = false;
   const now = performance.now();
   g.dropAt = Math.max(now, g.downAt + GLASS.hang * 1000);
-  const tabs = $('.tabbar-in .tab-row');
-  const target = open ? g.near : [...tabs.children].findIndex((b) => b.classList.contains('on'));
-  // Settling into the tab: 0.4 s with a slight bounce; the lens comes down without a bounce; the bar shrinks back.
+  const p = glassParts(g);
+  if (!p) { glass = null; return; }
+  const target = open ? g.near : Math.max(0, chosenIndex(p));
+  // Settling into the item: 0.4 s with a slight bounce; the lens comes down without a bounce; the bar shrinks back.
   tune(g.pos, 0.405, 0.847);
-  g.pos.to = Math.max(0, target) * g.m.step;
+  g.pos.to = target * g.m.step;
   tune(g.lift, 0.25, 1);
   tune(g.swell, 0.4, 1);
   g.swell.to = 1;
   tune(g.glow, 0.5, 1);
   if (!open) return;
-  ignoreTabClick = now + 600;
-  actions.tab(tabs.children[target]);
+  ignoreGlassClick = now + 600;
+  const item = p.items[target];
+  if (g.bar) { actions.tab(item); return; }
+  // A switch made of buttons does what its button does; a choice in a form is ticked, as a tap on it would.
+  const input = item.querySelector('input');
+  if (input) {
+    if (!input.checked) { input.checked = true; input.dispatchEvent(new Event('change', { bubbles: true })); }
+  } else if (item.dataset.act && actions[item.dataset.act] && !(isGuest() && !GUEST_ACTS.has(item.dataset.act))) {
+    actions[item.dataset.act](item);
+  }
+  paintGlass();
 };
 document.addEventListener('pointerup', (e) => { if (e.isPrimary) releaseGlass(true); });
 // For the test page: lets it read the glass state and run its frames, as headless browsers draw few frames.
 window.fetaGlass = { state: () => glass, frame: (t) => glassFrame(t), freeze: () => { if (glass) { cancelAnimationFrame(glass.raf); glass.frozen = true; } } };
 document.addEventListener('pointercancel', () => releaseGlass(false));
 document.addEventListener('click', (e) => {
-  if (performance.now() < ignoreTabClick && e.target.closest && e.target.closest('.tabbar')) { ignoreTabClick = 0; e.stopImmediatePropagation(); e.preventDefault(); }
+  if (performance.now() < ignoreGlassClick && e.target.closest && e.target.closest('.tabbar, .seg')) { ignoreGlassClick = 0; e.stopImmediatePropagation(); e.preventDefault(); }
 }, true);
 
 // Numbers are typed with the digits 0-9 only. Digits of another script (Bengali, Hindi, Arabic...) are not read as
