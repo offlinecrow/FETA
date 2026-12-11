@@ -131,6 +131,7 @@ const WORDS = {
   "Add a payable": ["देनदारी जोड़ें", "দেনা যোগ করুন"],
   "Lend money": ["उधार दें", "ধার দিন"],
   "Lend": ["उधार दें", "ধার দিন"],
+  "Lent money to someone? Track it here": ["किसी को उधार दिया? यहाँ दर्ज करें", "কাউকে ধার দিয়েছেন? এখানে লিখে রাখুন"],
   "Who are you lending to?": ["आप किसे उधार दे रहे हैं?", "কাকে ধার দিচ্ছেন?"],
   "The money lent is added to that day’s expenses and to Receivable on the Dues tab. When it is paid back, record it there and it is added to income.": ["उधार दी गई रकम उस दिन के खर्च में और बकाया टैब पर लेनदारी में जुड़ जाती है। जब यह लौटाई जाए, तो वहीं दर्ज करें, यह आय में जुड़ जाएगी।", "ধার দেওয়া টাকা সেদিনের খরচে এবং পাওনা-দেনা ট্যাবের পাওনায় যোগ হয়। টাকা ফেরত পেলে সেখানে লিখুন, তা আয়ে যোগ হবে।"],
   "Added to expenses and to Receivable": ["खर्च और लेनदारी में जोड़ा गया", "খরচ ও পাওনায় যোগ হয়েছে"],

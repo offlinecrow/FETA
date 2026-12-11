@@ -4,7 +4,7 @@
 /* ---------- Constants ---------- */
 
 // Change this with every release, together with VERSION in sw.js.
-const APP_VERSION = '78';
+const APP_VERSION = '79';
 const KEY = 'budgetnest.v2';
 const OLD_KEY = 'budgetnest.v1';
 const TYPES = ['expense', 'income', 'saving'];
@@ -1840,13 +1840,13 @@ function viewHome() {
     ${carry && !decided && !isGuest() ? `<button class="card tap" data-act="leftover-open" data-id="${before}">
       <div class="name" style="white-space:normal">${fmt(carry)} was left from ${monthName(before)}</div>
       <div class="sub">It is carried over to this month for now. Tap to choose what to do with it.</div></button>` : ''}
-    ${isGuest() ? '' : toPay}
     ${isGuest() ? '' : `${recv || pay ? `<button class="card tap" data-act="open-owed">
       <div class="kpis" style="margin:0;padding:0;border:0">
         <div class="kpi"><div class="label">Receivable</div><div class="v">${fmt(recv)}</div></div>
         <div class="kpi"><div class="label">Payable</div><div class="v">${fmt(pay)}</div></div>
       </div></button>` : ''}
     <button class="btn ghost lend-btn" data-act="lend"><span aria-hidden="true">🤝</span> Lend money</button>`}
+    ${isGuest() ? '' : toPay}
     <div class="sec-head"><h2>Transactions</h2></div>
     ${segButtons('filter', [['all', 'All'], ['expense', 'Expenses'], ['income', 'Income'], ['saving', 'Savings']], ui.filter)}
     <input type="search" id="tx-search" placeholder="Search" value="${esc(ui.search)}" aria-label="Search this month’s transactions">
@@ -2607,6 +2607,7 @@ function txSheet(tx, preset = {}) {
     <form data-form="tx" novalidate>
       <input type="hidden" name="id" value="${tx ? tx.id : ''}">${hidden}
       ${fixedType ? `<input type="hidden" name="type" value="${type}">` : typeRadios(type)}
+      ${!tx && !fixedType && !guest ? '<button type="button" class="link lend-link" data-act="lend"><span aria-hidden="true">🤝</span> Lent money to someone? Track it here</button>' : ''}
       <label class="field"><span>Amount</span>
         <input class="amount-input" type="text" inputmode="decimal" name="amount" placeholder="0" autocomplete="off" value="${v.amount || ''}" ${tx || v.amount ? '' : 'data-autofocus'}></label>
       <label class="field"><span data-note-label>${NOTE_LABEL[type]}</span>
