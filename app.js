@@ -4,7 +4,7 @@
 /* ---------- Constants ---------- */
 
 // Change this with every release, together with VERSION in sw.js.
-const APP_VERSION = '75';
+const APP_VERSION = '76';
 const KEY = 'budgetnest.v2';
 const OLD_KEY = 'budgetnest.v1';
 const TYPES = ['expense', 'income', 'saving'];
@@ -1558,21 +1558,33 @@ function render() {
   const slide = index > from ? 'from-right' : index < from ? 'from-left' : nextSlide;
   nextSlide = '';
   lastTabIndex = index;
+  // After a press or slide on the tab bar the glass lens is drawn where the finger let go, then settles under the tab.
+  const drop = pillDrop;
+  pillDrop = null;
   app.innerHTML = `
     <div class="view ${slide}">${notices ? viewNotices() : profileBar + views[ui.tab]()}</div>
     ${notices ? '' : fabHtml()}
     <nav class="tabbar"><div class="tabbar-in" style="--n:${tabs.length}">
-      <i class="tab-pill" style="--i:${from}" aria-hidden="true"></i>
+      <i class="tab-pill${drop == null ? '' : ' lifted'}" style="--i:${from}${drop == null ? '' : `;--x:${drop}px`}" aria-hidden="true"></i>
       ${tabs.map(([id, label]) => `<button class="tab ${ui.tab === id ? 'on' : ''}" data-act="tab" data-id="${id}" ${ui.tab === id ? 'aria-current="page"' : ''}>
         ${ICONS[id]}${id === 'home' && overdue ? `<i class="badge" aria-label="${overdue} unpaid">${overdue}</i>` : ''}${id === 'more' && invites ? `<i class="badge">${invites}</i>` : ''}${id === 'planner' && planned ? `<i class="badge" aria-label="${planned} due">${planned}</i>` : ''}<span>${label}</span></button>`).join('')}
     </div></nav>`;
-  if (from !== index) {
-    requestAnimationFrame(() => requestAnimationFrame(() => { const pill = $('.tab-pill'); if (pill) pill.style.setProperty('--i', index); }));
+  const pill = $('.tab-pill');
+  if (pill && drop != null) {
+    // Reading its size makes the browser take in the lifted lens first, so taking the lift off springs it into place.
+    void pill.offsetWidth;
+    pill.classList.remove('lifted');
+    pill.style.setProperty('--i', index);
+  } else if (pill && from !== index) {
+    // Only this drawing's capsule is moved: a late frame must not move a newer one back to an older tab.
+    requestAnimationFrame(() => requestAnimationFrame(() => pill.style.setProperty('--i', index)));
   }
   if (navSlide) { const nav = $('.view .month-nav'); if (nav) nav.classList.add(navSlide); navSlide = ''; }
   slidePills();
 }
 let lastTabIndex = null;
+// Where the tab bar's lens was let go (pixels from the first tab), so the next drawing can settle it from there.
+let pillDrop = null;
 // Set just before drawing a page that is opened from, or goes back to, the screen it belongs to: it slides in from that side.
 let nextSlide = '';
 // Set just before drawing a screen whose month, week, day or year was changed with its arrows: what is under the
@@ -4006,6 +4018,64 @@ document.addEventListener('click', (e) => {
   const fn = actions[el.dataset.act];
   if (fn) fn(el);
 });
+
+// Touch and hold the tab bar, then slide along it, as on iPhone: the capsule under the open tab lifts into a clear
+// glass lens that follows the finger, the tab under it grows, and letting go opens that tab. A plain tap works the same
+// way. The bar handles the press itself, so the click that follows is ignored; a keyboard still opens tabs by click.
+let tabDrag = null;
+let ignoreTabClick = 0;
+function moveTabLens(cx, t, first) {
+  const d = tabDrag;
+  const pill = d.bar.isConnected && d.bar.querySelector('.tab-pill');
+  if (!pill) { tabDrag = null; return; }
+  const raw = cx - d.left0 - d.w / 2;
+  // Past the first or last tab the lens only follows a third of the way, like a rubber band.
+  const x = raw < 0 ? raw / 3 : raw > d.max ? d.max + (raw - d.max) / 3 : raw;
+  // The faster it moves the more it stretches, and it rounds out again when the finger rests.
+  const speed = first ? 0 : Math.abs(cx - d.lastX) / Math.max(8, t - d.lastT);
+  d.lastX = cx; d.lastT = t; d.x = x;
+  pill.classList.add('lifted');
+  pill.classList.toggle('moving', !first);
+  pill.style.setProperty('--x', `${x}px`);
+  pill.style.setProperty('--sx', (1 + Math.min(0.22, speed * 0.12)).toFixed(3));
+  clearTimeout(d.relax);
+  d.relax = setTimeout(() => { pill.style.setProperty('--sx', '1'); pill.classList.remove('moving'); }, 90);
+  const near = d.step ? Math.round(Math.max(0, Math.min(d.max, raw)) / d.step) : 0;
+  if (near !== d.near) {
+    d.tabs.forEach((b, i) => b.classList.toggle('near', i === near));
+    if (d.near >= 0 && navigator.vibrate) navigator.vibrate(8);
+    d.near = near;
+  }
+}
+const endTabDrag = (open) => {
+  const d = tabDrag;
+  tabDrag = null;
+  if (!d) return;
+  clearTimeout(d.relax);
+  d.bar.classList.remove('pressed');
+  d.tabs.forEach((b) => b.classList.remove('near'));
+  if (!d.bar.isConnected) return;
+  if (!open) { const pill = d.bar.querySelector('.tab-pill'); if (pill) pill.classList.remove('lifted', 'moving'); return; }
+  ignoreTabClick = performance.now() + 600;
+  pillDrop = d.x;
+  actions.tab(d.tabs[d.near]);
+};
+document.addEventListener('pointerdown', (e) => {
+  const bar = e.target.closest && e.target.closest('.tabbar-in');
+  if (!bar || e.button > 0 || !e.isPrimary) return;
+  const tabs = [...bar.querySelectorAll('.tab')];
+  if (!tabs.length) return;
+  const a = tabs[0].getBoundingClientRect(), b = tabs[tabs.length - 1].getBoundingClientRect();
+  tabDrag = { bar, tabs, left0: a.left, w: a.width, max: b.left - a.left, step: tabs.length > 1 ? (b.left - a.left) / (tabs.length - 1) : 0, near: -1, lastX: e.clientX, lastT: e.timeStamp, x: 0 };
+  bar.classList.add('pressed');
+  moveTabLens(e.clientX, e.timeStamp, true);
+});
+document.addEventListener('pointermove', (e) => { if (tabDrag && e.isPrimary) moveTabLens(e.clientX, e.timeStamp, false); });
+document.addEventListener('pointerup', (e) => { if (tabDrag && e.isPrimary) endTabDrag(true); });
+document.addEventListener('pointercancel', () => endTabDrag(false));
+document.addEventListener('click', (e) => {
+  if (performance.now() < ignoreTabClick && e.target.closest && e.target.closest('.tabbar')) { ignoreTabClick = 0; e.stopImmediatePropagation(); e.preventDefault(); }
+}, true);
 
 // Numbers are typed with the digits 0-9 only. Digits of another script (Bengali, Hindi, Arabic...) are not read as
 // numbers, and a mix such as "1২০০" would be cut short, so the person is told as they type and nothing is saved.

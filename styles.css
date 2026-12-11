@@ -566,3 +566,40 @@ div.row:active { background: none; }
 .seg:has(label:nth-of-type(4) input:checked) .seg-pill { --i: 3; }
 .seg:has(label:nth-of-type(5) input:checked) .seg-pill { --i: 4; }
 @media (prefers-reduced-motion: reduce) { .seg-pill, .seg button, .seg span { transition: none; } }
+
+/* ---------- Tab bar: touch, hold and slide, with a liquid glass lens ---------- */
+/* The bar takes the whole gesture: no page scrolling, text selection or long-press menu while sliding along it. */
+.tabbar-in { touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+.tab { -webkit-tap-highlight-color: transparent; }
+.tab svg, .tab span { transition: transform .28s cubic-bezier(.3, 1.5, .5, 1), color .18s ease; }
+/* While pressed, the capsule lifts into a larger, clearer lens that pokes out above and below the bar.
+   --x is where the finger is; --sx stretches it sideways while it moves fast. */
+.tab-pill::before {
+  content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 1.6px; pointer-events: none;
+  /* Light splits into colours at the rim of the lens, strongest along the top and bottom edges. */
+  background: conic-gradient(from 200deg, rgba(255, 255, 255, .25), #ff6b8b, #ffb35c, #ffe86b, rgba(255, 255, 255, .3) 22%, rgba(255, 255, 255, .3) 28%, #6be3ff, #6b8bff, #c56bff, rgba(255, 255, 255, .25) 50%,
+    rgba(255, 255, 255, .25), #ff6b8b, #ffb35c, #ffe86b, rgba(255, 255, 255, .3) 72%, rgba(255, 255, 255, .3) 78%, #6be3ff, #6b8bff, #c56bff, rgba(255, 255, 255, .25));
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  opacity: 0; transition: opacity .25s ease;
+}
+.tab-pill.lifted {
+  transform: translateX(var(--x, 0px)) scale(calc(1.3 * var(--sx, 1)), 1.32);
+  transition: transform .3s cubic-bezier(.3, 1.45, .5, 1), background-color .25s ease, box-shadow .25s ease;
+  background: rgba(255, 255, 255, .07);
+  -webkit-backdrop-filter: blur(1px) saturate(220%) brightness(1.12); backdrop-filter: blur(1px) saturate(220%) brightness(1.12);
+  box-shadow: inset 0 1.5px 1.5px rgba(255, 255, 255, .9), inset 0 -1.5px 1.5px rgba(255, 255, 255, .45), inset 0 0 12px rgba(255, 255, 255, .16),
+    0 8px 24px rgba(0, 0, 0, .28), 0 0 0 .5px rgba(255, 255, 255, .25);
+}
+/* Following a moving finger it keeps up closely; it only springs when pressed or let go. */
+.tab-pill.lifted.moving { transition: transform .09s linear, background-color .25s ease, box-shadow .25s ease; }
+.tab-pill.lifted::before { opacity: .9; }
+/* The tab under the lens is magnified and takes the accent colour; the others are plain while sliding. */
+.tabbar-in.pressed .tab { color: var(--ink2); }
+.tabbar-in.pressed .tab.near { color: var(--accent); }
+.tabbar-in.pressed .tab.near svg { transform: scale(1.2) translateY(-1px); }
+.tabbar-in.pressed .tab.near span { transform: scale(1.1) translateY(1px); }
+@media (prefers-reduced-motion: reduce) {
+  .tab-pill.lifted, .tab-pill.lifted.moving { transform: translateX(var(--x, 0px)); transition: none; }
+  .tab svg, .tab span { transition: none; }
+}
