@@ -4,7 +4,7 @@
 /* ---------- Constants ---------- */
 
 // Change this with every release, together with VERSION in sw.js.
-const APP_VERSION = '76';
+const APP_VERSION = '77';
 const KEY = 'budgetnest.v2';
 const OLD_KEY = 'budgetnest.v1';
 const TYPES = ['expense', 'income', 'saving'];
@@ -1558,24 +1558,22 @@ function render() {
   const slide = index > from ? 'from-right' : index < from ? 'from-left' : nextSlide;
   nextSlide = '';
   lastTabIndex = index;
-  // After a press or slide on the tab bar the glass lens is drawn where the finger let go, then settles under the tab.
-  const drop = pillDrop;
-  pillDrop = null;
+  // While the bar is pressed or settling, the lens is moved frame by frame from script, not by the slide below.
+  const held = !!glass;
+  const tabInner = (id, label) => `${ICONS[id]}${id === 'home' && overdue ? `<i class="badge" aria-label="${overdue} unpaid">${overdue}</i>` : ''}${id === 'more' && invites ? `<i class="badge">${invites}</i>` : ''}${id === 'planner' && planned ? `<i class="badge" aria-label="${planned} due">${planned}</i>` : ''}<span>${label}</span>`;
   app.innerHTML = `
     <div class="view ${slide}">${notices ? viewNotices() : profileBar + views[ui.tab]()}</div>
     ${notices ? '' : fabHtml()}
     <nav class="tabbar"><div class="tabbar-in" style="--n:${tabs.length}">
-      <i class="tab-pill${drop == null ? '' : ' lifted'}" style="--i:${from}${drop == null ? '' : `;--x:${drop}px`}" aria-hidden="true"></i>
-      ${tabs.map(([id, label]) => `<button class="tab ${ui.tab === id ? 'on' : ''}" data-act="tab" data-id="${id}" ${ui.tab === id ? 'aria-current="page"' : ''}>
-        ${ICONS[id]}${id === 'home' && overdue ? `<i class="badge" aria-label="${overdue} unpaid">${overdue}</i>` : ''}${id === 'more' && invites ? `<i class="badge">${invites}</i>` : ''}${id === 'planner' && planned ? `<i class="badge" aria-label="${planned} due">${planned}</i>` : ''}<span>${label}</span></button>`).join('')}
+      <span class="tab-glow-clip" aria-hidden="true"><i class="tab-glow"></i></span>
+      <div class="tab-row">${tabs.map(([id, label]) => `<button class="tab ${ui.tab === id ? 'on' : ''}" data-act="tab" data-id="${id}" ${ui.tab === id ? 'aria-current="page"' : ''}>
+        ${tabInner(id, label)}</button>`).join('')}</div>
+      <i class="tab-pill${held ? ' js' : ''}" style="--i:${held ? index : from}" aria-hidden="true"><span class="lens-row">${tabs.map(([id, label]) => `<span class="ltab">${tabInner(id, label)}</span>`).join('')}</span></i>
     </div></nav>`;
+  measureTabBar();
   const pill = $('.tab-pill');
-  if (pill && drop != null) {
-    // Reading its size makes the browser take in the lifted lens first, so taking the lift off springs it into place.
-    void pill.offsetWidth;
-    pill.classList.remove('lifted');
-    pill.style.setProperty('--i', index);
-  } else if (pill && from !== index) {
+  if (held) paintGlass();
+  else if (pill && from !== index) {
     // Only this drawing's capsule is moved: a late frame must not move a newer one back to an older tab.
     requestAnimationFrame(() => requestAnimationFrame(() => pill.style.setProperty('--i', index)));
   }
@@ -1583,8 +1581,6 @@ function render() {
   slidePills();
 }
 let lastTabIndex = null;
-// Where the tab bar's lens was let go (pixels from the first tab), so the next drawing can settle it from there.
-let pillDrop = null;
 // Set just before drawing a page that is opened from, or goes back to, the screen it belongs to: it slides in from that side.
 let nextSlide = '';
 // Set just before drawing a screen whose month, week, day or year was changed with its arrows: what is under the
@@ -4019,60 +4015,190 @@ document.addEventListener('click', (e) => {
   if (fn) fn(el);
 });
 
-// Touch and hold the tab bar, then slide along it, as on iPhone: the capsule under the open tab lifts into a clear
-// glass lens that follows the finger, the tab under it grows, and letting go opens that tab. A plain tap works the same
-// way. The bar handles the press itself, so the click that follows is ignored; a keyboard still opens tabs by click.
-let tabDrag = null;
+// The tab bar, made to behave like iOS 27's Liquid Glass tab bar (springs and sizes from measurements of the real one).
+// Touching the bar lifts the capsule under the open tab into a clear glass lens, 8 points bigger on every side, that
+// magnifies what is under it by 16% and shows it in the accent colour. The bar swells a little towards the finger and a
+// soft light follows the fingertip. Sliding moves the lens with the finger, stretching it when moved fast; letting go
+// opens the tab under it and the lens springs back into the capsule. A plain tap does the same. The bar handles the
+// press itself, so the click that follows is ignored; a keyboard still opens tabs by click.
+const GLASS = {
+  grow: 8,          // the lens outgrows the capsule by this much on each side
+  magnify: 0.16,    // what is under the lifted lens is shown this much bigger
+  swell: 14.6,      // the bar grows by this many points while pressed
+  glow: 93,         // width of the light under the fingertip
+  glowAlpha: 0.2,
+  hang: 0.18,       // a quick tap still shows the lens lifted for at least this long (seconds)
+  scrub: 6          // the finger must move this far (pixels) before the lens follows it instead of springing to it
+};
+// A spring is given as how long it takes to respond (seconds) and how much it is damped (1 = no bounce).
+const spring = (x, response, damping) => ({ x, v: 0, to: x, w: 2 * Math.PI / response, z: damping });
+const tune = (s, response, damping) => { s.w = 2 * Math.PI / response; s.z = damping; };
+function stepSpring(s, dt) {
+  const a = -s.w * s.w * (s.x - s.to) - 2 * s.z * s.w * s.v;
+  s.v += a * dt;
+  s.x += s.v * dt;
+}
+const springAtRest = (s, eps) => Math.abs(s.x - s.to) < eps && Math.abs(s.v) < eps * 20;
+let glass = null;
 let ignoreTabClick = 0;
-function moveTabLens(cx, t, first) {
-  const d = tabDrag;
-  const pill = d.bar.isConnected && d.bar.querySelector('.tab-pill');
-  if (!pill) { tabDrag = null; return; }
-  const raw = cx - d.left0 - d.w / 2;
+const reduceMotion = () => window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+// Positions are in pixels from the first tab; the script needs the distance between tabs and the size of the row.
+function measureTabBar() {
+  const bar = $('.tabbar-in');
+  if (!bar) return null;
+  const row = bar.querySelector('.tab-row');
+  const tabs = row.children;
+  const m = { n: tabs.length, w: tabs[0].offsetWidth, h: tabs[0].offsetHeight, step: tabs.length > 1 ? tabs[1].offsetLeft - tabs[0].offsetLeft : 0, rowW: row.offsetWidth, rowH: row.offsetHeight };
+  bar.style.setProperty('--step', `${m.step}px`);
+  bar.style.setProperty('--row-w', `${m.rowW}px`);
+  bar.style.setProperty('--row-h', `${m.rowH}px`);
+  return m;
+}
+window.addEventListener('resize', () => { if (!glass) measureTabBar(); });
+
+// The real tabs are hidden under the lens, where their magnified copy is shown instead.
+function lensHole(m, x, y, w, h) {
+  const r = h / 2, f = (v) => v.toFixed(1);
+  const d = `M0 0H${f(m.rowW)}V${f(m.rowH)}H0Z M${f(x + r)} ${f(y)}H${f(x + w - r)}A${f(r)} ${f(r)} 0 0 1 ${f(x + w - r)} ${f(y + h)}H${f(x + r)}A${f(r)} ${f(r)} 0 0 1 ${f(x + r)} ${f(y)}Z`;
+  return `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' width='${m.rowW}' height='${m.rowH}'><path fill-rule='evenodd' d='${d}'/></svg>`)}")`;
+}
+
+function paintGlass() {
+  const g = glass;
+  const bar = $('.tabbar-in');
+  if (!g || !bar) return;
+  const pill = bar.querySelector('.tab-pill'), copy = pill.firstElementChild, row = bar.querySelector('.tab-row'), glow = bar.querySelector('.tab-glow');
+  pill.classList.add('js');
+  const m = g.m, lift = Math.max(0, g.lift.x), st = g.stretch.x;
+  // Fast slides stretch the lens up to 12% wider and 16% flatter.
+  const sx = 1 + 0.12 * st, sy = 1 - 0.16 * st;
+  const w = (m.w + 2 * GLASS.grow * lift) * sx, h = (m.h + 2 * GLASS.grow * lift) * sy;
+  const left = g.pos.x + m.w / 2 - w / 2, top = m.h / 2 - h / 2;
+  pill.style.width = `${w}px`;
+  pill.style.height = `${h}px`;
+  pill.style.transform = `translate(${left}px, ${top}px)`;
+  pill.style.setProperty('--lift', lift.toFixed(3));
+  // The copy is placed so that, magnified about the lens centre, it lines up with the tabs under the lens.
+  const k = 1 + GLASS.magnify * lift, cx = w / 2, cy = h / 2;
+  copy.style.transform = `translate(${cx - k * (left + cx)}px, ${cy - k * (top + cy)}px) scale(${k})`;
+  const hole = lift > 0.01 ? lensHole(m, left + 1, top + 1, w - 2, h - 2) : '';
+  row.style.webkitMaskImage = hole;
+  row.style.maskImage = hole;
+  bar.style.transform = g.swell.x > 1.0005 ? `scale(${g.swell.x})` : '';
+  bar.style.transformOrigin = `${g.originX}px 50%`;
+  const gs = 1 + Math.max(0, g.glowGrow.x);
+  glow.style.opacity = (GLASS.glowAlpha * Math.max(0, g.glow.x)).toFixed(3);
+  glow.style.transform = `translate(${g.fingerX + 4 - GLASS.glow / 2}px, ${m.h / 2 + 4 - GLASS.glow / 2}px) scale(${gs})`;
+}
+
+// Hands the bar back to the stylesheet once everything has come to rest, exactly where the stylesheet puts it.
+function restGlass() {
+  glass = null;
+  const bar = $('.tabbar-in');
+  if (!bar) return;
+  const pill = bar.querySelector('.tab-pill'), row = bar.querySelector('.tab-row'), glow = bar.querySelector('.tab-glow');
+  for (const p of ['width', 'height', 'transform', '--lift']) pill.style.removeProperty(p);
+  pill.firstElementChild.style.removeProperty('transform');
+  for (const p of ['-webkit-mask-image', 'mask-image']) row.style.removeProperty(p);
+  for (const p of ['transform', 'transform-origin']) bar.style.removeProperty(p);
+  glow.style.removeProperty('opacity');
+  glow.style.removeProperty('transform');
+  void pill.offsetWidth;
+  pill.classList.remove('js');
+}
+
+function glassFrame(t) {
+  const g = glass;
+  if (!g || g.frozen) return;
+  const dt = Math.min(1 / 30, Math.max(0, (t - g.t) / 1000));
+  g.t = t;
+  if (!g.down && t >= g.dropAt) { g.lift.to = 0; g.glow.to = 0; g.glowGrow.to = 3; }
+  // How fast the lens is asked to move sets how much it stretches.
+  const speed = Math.abs(g.pos.to - g.lastTo) / Math.max(dt, 1 / 120);
+  g.lastTo = g.pos.to;
+  g.stretch.to = g.down ? Math.min(1, speed / 1400) : 0;
+  for (let i = 0; i < 4; i++) for (const s of [g.pos, g.lift, g.swell, g.stretch, g.glow, g.glowGrow]) stepSpring(s, dt / 4);
+  paintGlass();
+  const still = !g.down && t >= g.dropAt && springAtRest(g.pos, 0.3) && springAtRest(g.lift, 0.003) && springAtRest(g.swell, 0.0005)
+    && springAtRest(g.stretch, 0.003) && g.glow.x < 0.01;
+  if (still) restGlass();
+  else g.raf = requestAnimationFrame(glassFrame);
+}
+
+function aimGlass(clientX) {
+  const g = glass, m = g.m;
+  const raw = clientX - g.rowLeft - m.w / 2, max = m.step * (m.n - 1);
   // Past the first or last tab the lens only follows a third of the way, like a rubber band.
-  const x = raw < 0 ? raw / 3 : raw > d.max ? d.max + (raw - d.max) / 3 : raw;
-  // The faster it moves the more it stretches, and it rounds out again when the finger rests.
-  const speed = first ? 0 : Math.abs(cx - d.lastX) / Math.max(8, t - d.lastT);
-  d.lastX = cx; d.lastT = t; d.x = x;
-  pill.classList.add('lifted');
-  pill.classList.toggle('moving', !first);
-  pill.style.setProperty('--x', `${x}px`);
-  pill.style.setProperty('--sx', (1 + Math.min(0.22, speed * 0.12)).toFixed(3));
-  clearTimeout(d.relax);
-  d.relax = setTimeout(() => { pill.style.setProperty('--sx', '1'); pill.classList.remove('moving'); }, 90);
-  const near = d.step ? Math.round(Math.max(0, Math.min(d.max, raw)) / d.step) : 0;
-  if (near !== d.near) {
-    d.tabs.forEach((b, i) => b.classList.toggle('near', i === near));
-    if (d.near >= 0 && navigator.vibrate) navigator.vibrate(8);
-    d.near = near;
+  g.pos.to = raw < 0 ? raw / 3 : raw > max ? max + (raw - max) / 3 : raw;
+  g.fingerX = clientX - g.rowLeft;
+  const near = m.step ? Math.round(Math.max(0, Math.min(max, raw)) / m.step) : 0;
+  if (near !== g.near) {
+    if (g.near >= 0 && navigator.vibrate) navigator.vibrate(8);
+    g.near = near;
   }
 }
-const endTabDrag = (open) => {
-  const d = tabDrag;
-  tabDrag = null;
-  if (!d) return;
-  clearTimeout(d.relax);
-  d.bar.classList.remove('pressed');
-  d.tabs.forEach((b) => b.classList.remove('near'));
-  if (!d.bar.isConnected) return;
-  if (!open) { const pill = d.bar.querySelector('.tab-pill'); if (pill) pill.classList.remove('lifted', 'moving'); return; }
-  ignoreTabClick = performance.now() + 600;
-  pillDrop = d.x;
-  actions.tab(d.tabs[d.near]);
-};
+
 document.addEventListener('pointerdown', (e) => {
   const bar = e.target.closest && e.target.closest('.tabbar-in');
-  if (!bar || e.button > 0 || !e.isPrimary) return;
-  const tabs = [...bar.querySelectorAll('.tab')];
-  if (!tabs.length) return;
-  const a = tabs[0].getBoundingClientRect(), b = tabs[tabs.length - 1].getBoundingClientRect();
-  tabDrag = { bar, tabs, left0: a.left, w: a.width, max: b.left - a.left, step: tabs.length > 1 ? (b.left - a.left) / (tabs.length - 1) : 0, near: -1, lastX: e.clientX, lastT: e.timeStamp, x: 0 };
-  bar.classList.add('pressed');
-  moveTabLens(e.clientX, e.timeStamp, true);
+  if (!bar || e.button > 0 || !e.isPrimary || reduceMotion()) return;
+  const m = measureTabBar();
+  if (!m || !m.n) return;
+  const row = bar.querySelector('.tab-row').getBoundingClientRect();
+  const pill = bar.querySelector('.tab-pill').getBoundingClientRect();
+  if (glass) cancelAnimationFrame(glass.raf);
+  const from = glass ? glass.pos.x : pill.left + pill.width / 2 - row.left - m.w / 2;
+  const old = glass;
+  glass = {
+    m, rowLeft: row.left, down: true, moved: false, x0: e.clientX, near: -1, t: performance.now(), downAt: performance.now(), dropAt: Infinity,
+    // The lens first springs to the finger (0.4 s, slight bounce), then follows it closely once it slides.
+    pos: Object.assign(spring(from, 0.4, 0.85), old ? { v: old.pos.v } : {}),
+    lift: Object.assign(spring(0, 0.25, 1), old ? { x: old.lift.x, v: old.lift.v } : {}),
+    swell: Object.assign(spring(1, 0.356, 0.593), old ? { x: old.swell.x, v: old.swell.v } : {}),
+    stretch: spring(0, 0.3, 1),
+    glow: spring(0, 0.1, 1),
+    glowGrow: spring(0, 0.5, 1),
+    originX: e.clientX - bar.getBoundingClientRect().left, fingerX: 0, lastTo: from
+  };
+  glass.lift.to = 1;
+  glass.swell.to = 1 + GLASS.swell / bar.offsetWidth;
+  glass.glow.to = 1;
+  aimGlass(e.clientX);
+  glass.start = glass.near;
+  paintGlass();
+  glass.raf = requestAnimationFrame(glassFrame);
 });
-document.addEventListener('pointermove', (e) => { if (tabDrag && e.isPrimary) moveTabLens(e.clientX, e.timeStamp, false); });
-document.addEventListener('pointerup', (e) => { if (tabDrag && e.isPrimary) endTabDrag(true); });
-document.addEventListener('pointercancel', () => endTabDrag(false));
+document.addEventListener('pointermove', (e) => {
+  const g = glass;
+  if (!g || !g.down || !e.isPrimary) return;
+  if (!g.moved && Math.abs(e.clientX - g.x0) > GLASS.scrub) { g.moved = true; tune(g.pos, 0.196, 0.903); }
+  aimGlass(e.clientX);
+  // Once the lens has left the tab it started on, the light under the finger spreads out.
+  if (g.near !== g.start) g.glowGrow.to = 1;
+});
+const releaseGlass = (open) => {
+  const g = glass;
+  if (!g || !g.down) return;
+  g.down = false;
+  const now = performance.now();
+  g.dropAt = Math.max(now, g.downAt + GLASS.hang * 1000);
+  const tabs = $('.tabbar-in .tab-row');
+  const target = open ? g.near : [...tabs.children].findIndex((b) => b.classList.contains('on'));
+  // Settling into the tab: 0.4 s with a slight bounce; the lens comes down without a bounce; the bar shrinks back.
+  tune(g.pos, 0.405, 0.847);
+  g.pos.to = Math.max(0, target) * g.m.step;
+  tune(g.lift, 0.25, 1);
+  tune(g.swell, 0.4, 1);
+  g.swell.to = 1;
+  tune(g.glow, 0.5, 1);
+  if (!open) return;
+  ignoreTabClick = now + 600;
+  actions.tab(tabs.children[target]);
+};
+document.addEventListener('pointerup', (e) => { if (e.isPrimary) releaseGlass(true); });
+// For the test page: lets it read the glass state and run its frames, as headless browsers draw few frames.
+window.fetaGlass = { state: () => glass, frame: (t) => glassFrame(t), freeze: () => { if (glass) { cancelAnimationFrame(glass.raf); glass.frozen = true; } } };
+document.addEventListener('pointercancel', () => releaseGlass(false));
 document.addEventListener('click', (e) => {
   if (performance.now() < ignoreTabClick && e.target.closest && e.target.closest('.tabbar')) { ignoreTabClick = 0; e.stopImmediatePropagation(); e.preventDefault(); }
 }, true);

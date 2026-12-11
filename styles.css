@@ -567,39 +567,85 @@ div.row:active { background: none; }
 .seg:has(label:nth-of-type(5) input:checked) .seg-pill { --i: 4; }
 @media (prefers-reduced-motion: reduce) { .seg-pill, .seg button, .seg span { transition: none; } }
 
-/* ---------- Tab bar: touch, hold and slide, with a liquid glass lens ---------- */
-/* The bar takes the whole gesture: no page scrolling, text selection or long-press menu while sliding along it. */
-.tabbar-in { touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
-.tab { -webkit-tap-highlight-color: transparent; }
-.tab svg, .tab span { transition: transform .28s cubic-bezier(.3, 1.5, .5, 1), color .18s ease; }
-/* While pressed, the capsule lifts into a larger, clearer lens that pokes out above and below the bar.
-   --x is where the finger is; --sx stretches it sideways while it moves fast. */
-.tab-pill::before {
-  content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 1.6px; pointer-events: none;
-  /* Light splits into colours at the rim of the lens, strongest along the top and bottom edges. */
-  background: conic-gradient(from 200deg, rgba(255, 255, 255, .25), #ff6b8b, #ffb35c, #ffe86b, rgba(255, 255, 255, .3) 22%, rgba(255, 255, 255, .3) 28%, #6be3ff, #6b8bff, #c56bff, rgba(255, 255, 255, .25) 50%,
-    rgba(255, 255, 255, .25), #ff6b8b, #ffb35c, #ffe86b, rgba(255, 255, 255, .3) 72%, rgba(255, 255, 255, .3) 78%, #6be3ff, #6b8bff, #c56bff, rgba(255, 255, 255, .25));
-  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor;
-  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
-  opacity: 0; transition: opacity .25s ease;
+/* ---------- Tab bar as in iOS 27 (sizes and colours from measurements of the real one) ---------- */
+/* Light glass: the page behind is blurred, saturated and lifted towards white. Dark glass is a lighter grey than in
+   iOS 26. The capsule under the open tab is a black tint: 14% in light mode, 26% in dark, so it reads darker, not
+   lighter. Edges catch light along the top and bottom. */
+:root { --tb-glass: rgba(244, 244, 244, .58); --tb-sat: 210%; --tb-edge: rgba(255, 255, 255, .6); --tb-line: rgba(0, 0, 0, .07); --tb-spec: rgba(255, 255, 255, .57); --tb-pill: rgba(0, 0, 0, .137); --tb-ink: #000; --tb-shadow: 0 8px 28px rgba(0, 0, 0, .12); --tb-lens-line: rgba(0, 0, 0, .16); }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) { --tb-glass: rgba(140, 140, 140, .42); --tb-sat: 190%; --tb-edge: rgba(255, 255, 255, .2); --tb-line: rgba(0, 0, 0, .3); --tb-spec: rgba(255, 255, 255, .35); --tb-pill: rgba(0, 0, 0, .263); --tb-ink: #fff; --tb-shadow: 0 8px 28px rgba(0, 0, 0, .45); --tb-lens-line: rgba(255, 255, 255, .3); }
 }
-.tab-pill.lifted {
-  transform: translateX(var(--x, 0px)) scale(calc(1.3 * var(--sx, 1)), 1.32);
-  transition: transform .3s cubic-bezier(.3, 1.45, .5, 1), background-color .25s ease, box-shadow .25s ease;
-  background: rgba(255, 255, 255, .07);
-  -webkit-backdrop-filter: blur(1px) saturate(220%) brightness(1.12); backdrop-filter: blur(1px) saturate(220%) brightness(1.12);
-  box-shadow: inset 0 1.5px 1.5px rgba(255, 255, 255, .9), inset 0 -1.5px 1.5px rgba(255, 255, 255, .45), inset 0 0 12px rgba(255, 255, 255, .16),
-    0 8px 24px rgba(0, 0, 0, .28), 0 0 0 .5px rgba(255, 255, 255, .25);
+:root[data-theme="dark"] { --tb-glass: rgba(140, 140, 140, .42); --tb-sat: 190%; --tb-edge: rgba(255, 255, 255, .2); --tb-line: rgba(0, 0, 0, .3); --tb-spec: rgba(255, 255, 255, .35); --tb-pill: rgba(0, 0, 0, .263); --tb-ink: #fff; --tb-shadow: 0 8px 28px rgba(0, 0, 0, .45); --tb-lens-line: rgba(255, 255, 255, .3); }
+
+/* The bar: 62 points tall, tabs 54 points tall inside a 4 point edge. It takes the whole gesture: no page scrolling,
+   text selection or long-press menu while sliding along it. */
+.tabbar-in {
+  display: block; padding: 4px; gap: 0;
+  background: var(--tb-glass);
+  -webkit-backdrop-filter: blur(24px) saturate(var(--tb-sat)); backdrop-filter: blur(24px) saturate(var(--tb-sat));
+  border: 1px solid var(--tb-edge);
+  box-shadow: var(--tb-shadow), 0 0 0 .5px var(--tb-line), inset 0 1px 0 var(--tb-spec), inset 0 -1px 0 color-mix(in srgb, var(--tb-spec) 60%, transparent);
+  touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
 }
-/* Following a moving finger it keeps up closely; it only springs when pressed or let go. */
-.tab-pill.lifted.moving { transition: transform .09s linear, background-color .25s ease, box-shadow .25s ease; }
-.tab-pill.lifted::before { opacity: .9; }
-/* The tab under the lens is magnified and takes the accent colour; the others are plain while sliding. */
-.tabbar-in.pressed .tab { color: var(--ink2); }
-.tabbar-in.pressed .tab.near { color: var(--accent); }
-.tabbar-in.pressed .tab.near svg { transform: scale(1.2) translateY(-1px); }
-.tabbar-in.pressed .tab.near span { transform: scale(1.1) translateY(1px); }
-@media (prefers-reduced-motion: reduce) {
-  .tab-pill.lifted, .tab-pill.lifted.moving { transform: translateX(var(--x, 0px)); transition: none; }
-  .tab svg, .tab span { transition: none; }
+.tabbar-in::before { display: none; }
+.tab-row { position: relative; z-index: 1; display: grid; grid-template-columns: repeat(var(--n, 6), 1fr); gap: 1px; }
+.tab, .ltab {
+  min-height: 54px; padding: 7px 2px 6px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+  font-size: 10px; font-weight: 600; letter-spacing: -.01em; -webkit-tap-highlight-color: transparent;
 }
+.tab { color: var(--tb-ink); }
+.tab.on { color: var(--accent); }
+.tab svg, .ltab svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.ltab { position: relative; color: var(--accent); }
+
+/* The capsule under the open tab, and the lens it lifts into. Inside it is a copy of the tabs in the accent colour,
+   lined up with the real ones; when the lens lifts, the copy is magnified. Keyboard and other non-touch changes of tab
+   slide it with the same spring as iOS (0.4 s, slight bounce). */
+.tab-pill {
+  position: absolute; z-index: 2; left: 4px; top: 4px; bottom: auto; height: 54px;
+  width: calc((100% - 8px - (var(--n) - 1) * 1px) / var(--n));
+  transform: translateX(calc(var(--i) * var(--step, 0px)));
+  border-radius: 999px; overflow: hidden; pointer-events: none; font-style: normal;
+  background: rgb(0 0 0 / 0); box-shadow: none;
+  -webkit-backdrop-filter: none; backdrop-filter: none;
+  transition: transform .52s cubic-bezier(.3, 1.1, .5, 1);
+  transition: transform .52s linear(0, 0.0477, 0.1575, 0.2924, 0.4297, 0.5563, 0.666, 0.7566, 0.8286, 0.8839, 0.925, 0.9546, 0.9751, 0.9888, 0.9975, 1.0025, 1.0052, 1.0062, 1.0062, 1.0057, 1.0049, 1.004, 1.0032, 1.0024, 1);
+}
+.lens-row {
+  position: absolute; left: 0; top: 0; width: var(--row-w, 100%); height: var(--row-h, 54px);
+  display: grid; grid-template-columns: repeat(var(--n, 6), 1fr); gap: 1px;
+  transform-origin: 0 0;
+  transform: translateX(calc(var(--i) * var(--step, 0px) * -1));
+  transition: inherit;
+}
+/* The resting tint fades out four times faster than the lens lifts, leaving clear glass. */
+.tab-pill::before, .tab-pill::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; }
+.tab-pill { --rest: clamp(0, calc(1 - 4 * var(--lift, 0)), 1); background: color-mix(in srgb, var(--tb-pill) calc(100% * var(--rest)), transparent); }
+/* Lifted, the glass gets a faint white wash and a slightly darker band inside its top edge. */
+.tab-pill::before { z-index: -1; background: linear-gradient(180deg, rgb(0 0 0 / calc(.06 * var(--lift, 0))), transparent 15px), rgb(255 255 255 / calc(.11 * var(--lift, 0))); }
+/* The lifted lens: light catches a thin band along its edge (from the upper left, softer from the lower right), colours
+   split faintly at the rim, and a soft shadow falls below it. */
+.tab-pill::after {
+  z-index: 1; opacity: var(--lift, 0);
+  box-shadow:
+    inset 1px 1.2px .6px rgba(255, 255, 255, .7), inset -1px -1.2px .6px rgba(255, 255, 255, .4),
+    inset 0 0 0 .5px var(--tb-lens-line),
+    inset 0 2.5px 2px -1.5px rgba(255, 120, 150, .45), inset 0 -2.5px 2px -1.5px rgba(110, 170, 255, .45),
+    inset 2.5px 0 2px -1.5px rgba(255, 200, 110, .3), inset -2.5px 0 2px -1.5px rgba(150, 120, 255, .3);
+}
+.tab-pill.js { transition: none; }
+.tab-pill.js .lens-row { transition: none; }
+.tab-pill.js { filter: drop-shadow(0 3px 6px rgb(0 0 0 / calc(.18 * var(--lift, 0)))); }
+.tab-row, .tab-pill, .tabbar-in { will-change: transform; }
+
+/* The light that follows the fingertip, kept inside the bar. */
+.tab-glow-clip { position: absolute; inset: 0; z-index: 0; border-radius: inherit; overflow: hidden; pointer-events: none; }
+.tab-glow {
+  position: absolute; left: 0; top: 0; width: 93px; height: 93px; border-radius: 50%; opacity: 0;
+  background: radial-gradient(circle, rgba(255, 255, 255, .55), rgba(255, 255, 255, .2) 40%, rgba(255, 255, 255, 0) 70%);
+}
+.badge { top: 5px; }
+@media (prefers-reduced-motion: reduce) { .tab-pill, .lens-row { transition: none; } }
+/* The copy inside the lens must match the real tabs exactly, or the open tab's name looks doubled. */
+.tab span, .ltab > span { font-size: 10px; line-height: 12px; letter-spacing: -.01em; font-weight: 600; }
+.tab, .ltab { font-family: inherit; line-height: 12px; }
